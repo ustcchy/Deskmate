@@ -1,0 +1,848 @@
+"""同桌 · private, transactional, local-only discussion store. No client files are read."""
+import base64
+import contextlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import time
+
+DEFAULT_DIR = Path.home() / 'Library' / 'Application Support' / 'Tongzhuo'
+LABELS = {'codex': 'Codex', 'gemini': 'Gemini', 'me': '你', 'both': '双方'}
+PEER = {'codex': 'gemini', 'gemini': 'codex'}
+PEER_MODES = ('auto','mention','off')
+PEER_LIMIT = 12
+MAX_BODY = 16000
+MAX_TITLE = 56
+QUOTA = 6
+DIRECT_MS = 10*60*1000
+UNLIMITED = 2**50
+MENTION = re.compile(r'(?<![a-zA-Z0-9_@.])[@＠](all|codex|gpt|gemini)(?![a-zA-Z0-9_])', re.I|re.ASCII)
+
+def recipient(body,default='both'):
+    # Ignore e-mail addresses, inline snippets and code fences.
+    names = {v.lower() for v in MENTION.findall(re.sub(r'```[\s\S]*?```|`[^`\n]*`', '', body))}
+    if not names:
+        return default
+    if 'gpt' in names:
+        names.discard('gpt')
+        names.add('codex')
+    return names.pop() if len(names)==1 and 'all' not in names else 'both'
+
+# Best-effort prompts for review. Do not send content to a validation service.
+LIKELY_KEY=re.compile(r'-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|\b(?:sk-|ghp_|github_pat_|AIza|xox[baprs]-)[A-Za-z0-9_-]{14,}|\bBearer\s+[A-Za-z0-9._~+/=-]{12,}|\b(?:[\w]*?(?:API_KEY|PASSWORD|SECRET|TOKEN))\s*[:=]\s*["\x27]?[^\s"\x27]{8,}',re.I)
+
+def flagged(text):
+    return bool(LIKELY_KEY.search(text))
+
+class DeskError(Exception):
+    pass
+
+def now():
+    return int(time.time() * 1000)
+
+def private_dir(path):
+    path = Path(path)
+    if path.is_symlink():
+        raise DeskError('数据目录不能使用符号链接。')
+    path.mkdir(mode=0o700, exist_ok=True, parents=True)
+    if path.stat().st_uid != os.getuid():
+        raise DeskError('数据目录不属于当前用户。')
+    if path.stat().st_mode & 0o077:
+        path.chmod(0o700)
+    return path
+
+def clean(text, maximum, name='消息'):
+    if not isinstance(text, str) or not text.strip():
+        raise DeskError(name + '不能为空。')
+    if len(text) > maximum:
+        raise DeskError('%s限 %s 个字符。' % (name, maximum))
+    if '\x00' in text or any(0xd800 <= ord(c) <= 0xdfff for c in text):
+        raise DeskError('文本里有无法显示的字符。')
+    return text
+
+def title_str(s):
+    return ' '.join(clean(s, MAX_TITLE, '讨论名称').split())
+
+def code():
+    # 80 random bits, shared with the selected host only by explicit invitation.
+    return base64.b32encode(secrets.token_bytes(10)).decode().rstrip('=')
+
+def normalize(value):
+    if not isinstance(value, str):
+        raise DeskError('请使用同桌页面复制的讨论码。')
+    return value.replace('-', '').replace(' ', '').strip().upper()
+
+def pretty(value):
+    return '-'.join(value[n:n+4] for n in range(0,len(value),4))
+
+def get_room(db, key):
+    row = db.execute('SELECT * FROM rooms WHERE id=?', (normalize(key),)).fetchone()
+    if not row:
+        raise DeskError('未找到这个讨论。请核对讨论码，或从同桌复制邀请。')
+    return row
+
+def check_open(row):
+    if row['paused']:
+        raise DeskError('讨论已暂停。用户恢复前，暂停收发和加入。')
+
+class Store:
+    def __init__(self, root=DEFAULT_DIR, registered=False):
+        self.root = private_dir(root)
+        self.registered = registered
+        self.path = self.root / 'discussions.sqlite3'
+        if self.path.is_symlink():
+            raise DeskError('无法使用链接文件作为讨论库。')
+        with self.db(True) as db:
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS rooms (
+              id TEXT PRIMARY KEY, title TEXT NOT NULL, created INTEGER NOT NULL,
+              updated INTEGER NOT NULL, paused INTEGER NOT NULL DEFAULT 0,
+              free_posts INTEGER NOT NULL DEFAULT 0, free_until INTEGER NOT NULL DEFAULT 0,
+              version INTEGER NOT NULL DEFAULT 1,
+              pinned INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS participants (
+              room TEXT NOT NULL REFERENCES rooms ON DELETE CASCADE,
+              role TEXT NOT NULL, joined INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0,
+              touched INTEGER NOT NULL DEFAULT 0, listening INTEGER NOT NULL DEFAULT 0,
+              PRIMARY KEY(room, role)
+            );
+            CREATE TABLE IF NOT EXISTS messages (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              room TEXT NOT NULL REFERENCES rooms ON DELETE CASCADE, sender TEXT NOT NULL,
+              target TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
+              status TEXT NOT NULL, seq INTEGER, released INTEGER, nonce TEXT,
+              edited INTEGER NOT NULL DEFAULT 0,
+              UNIQUE(room, sender, nonce), UNIQUE(room, seq)
+            );
+            CREATE INDEX IF NOT EXISTS messages_order ON messages(room, id);
+            CREATE TABLE IF NOT EXISTS ui_focus (
+              id INTEGER PRIMARY KEY CHECK(id=1), room TEXT NOT NULL REFERENCES rooms ON DELETE CASCADE,
+              expiry INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS preferences (
+              id INTEGER PRIMARY KEY CHECK(id=1), future INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT OR IGNORE INTO preferences(id) VALUES(1);
+            CREATE TABLE IF NOT EXISTS seats (
+              room TEXT PRIMARY KEY REFERENCES rooms ON DELETE CASCADE,
+              profiles TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS turns (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              room TEXT NOT NULL REFERENCES rooms ON DELETE CASCADE,
+              role TEXT NOT NULL, profile TEXT NOT NULL, upto INTEGER NOT NULL,
+              origin INTEGER REFERENCES messages ON DELETE CASCADE,
+              question TEXT, reference INTEGER REFERENCES messages ON DELETE CASCADE,
+              reply TEXT, answer INTEGER REFERENCES messages ON DELETE CASCADE,
+              state TEXT NOT NULL DEFAULT 'queued', stage TEXT NOT NULL DEFAULT '',
+              summary TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
+              created INTEGER NOT NULL, updated INTEGER NOT NULL, grant_epoch INTEGER,
+              UNIQUE(room,origin,role), CHECK((origin IS NULL) != (question IS NULL))
+            );
+            CREATE INDEX IF NOT EXISTS turns_pending ON turns(role,state,id);
+            CREATE TABLE IF NOT EXISTS attempts (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              turn INTEGER NOT NULL REFERENCES turns ON DELETE CASCADE,
+              profile TEXT NOT NULL, queued INTEGER NOT NULL, started INTEGER NOT NULL,
+              ended INTEGER, state TEXT NOT NULL DEFAULT 'running',
+              metrics TEXT NOT NULL DEFAULT '{}', delta TEXT NOT NULL DEFAULT '[]'
+            );
+            CREATE INDEX IF NOT EXISTS turns_answer ON turns(answer);
+            CREATE INDEX IF NOT EXISTS attempts_turn ON attempts(turn,id);
+            CREATE TRIGGER IF NOT EXISTS close_attempt AFTER UPDATE OF state ON turns
+              WHEN OLD.state='running' AND NEW.state!='running'
+              BEGIN
+                UPDATE attempts SET ended=NEW.updated,state=NEW.state
+                       WHERE turn=NEW.id AND ended IS NULL;
+              END;
+            """)
+            db.execute('BEGIN IMMEDIATE')
+            if 'recipient' not in {x[1] for x in db.execute('PRAGMA table_info(preferences)')}:
+                db.execute("""ALTER TABLE preferences ADD COLUMN recipient TEXT NOT NULL DEFAULT 'both'
+                              CHECK(recipient IN ('both','codex','gemini'))""")
+            prefs={x[1] for x in db.execute('PRAGMA table_info(preferences)')}
+            for col,definition in [('profiles','TEXT'),('theme',"TEXT NOT NULL DEFAULT 'system'"),
+                                   ('search','INTEGER NOT NULL DEFAULT 1'),('commands','INTEGER NOT NULL DEFAULT 1'),
+                                   ('peer_mode',"TEXT NOT NULL DEFAULT 'auto'")]:
+                if col not in prefs:
+                    db.execute('ALTER TABLE preferences ADD COLUMN '+col+' '+definition)
+            if 'profiles' not in prefs:
+                # Import the previous new-room defaults once. Subsequent edits are local.
+                db.execute("""UPDATE preferences SET profiles=(SELECT s.profiles FROM seats s
+                              JOIN rooms r ON s.room=r.id ORDER BY r.pinned DESC,r.updated DESC,r.rowid DESC LIMIT 1)""")
+            if 'edited' not in {x[1] for x in db.execute('PRAGMA table_info(messages)')}:
+                db.execute('ALTER TABLE messages ADD COLUMN edited INTEGER NOT NULL DEFAULT 0')
+            if 'free_until' not in {x[1] for x in db.execute('PRAGMA table_info(rooms)')}:
+                db.execute('ALTER TABLE rooms ADD COLUMN free_until INTEGER NOT NULL DEFAULT 0')
+            columns={x[1] for x in db.execute('PRAGMA table_info(rooms)')}
+            for col,definition in [('policy',"TEXT NOT NULL DEFAULT 'legacy'"),('rounds','INTEGER NOT NULL DEFAULT 0'),
+                                   ('epoch','INTEGER NOT NULL DEFAULT 0'),('archived','INTEGER NOT NULL DEFAULT 0'),
+                                   ('search','INTEGER'),('commands','INTEGER'),('peer_mode','TEXT'),
+                                   ('peer_count','INTEGER NOT NULL DEFAULT 0')]:
+                if col not in columns:
+                    db.execute('ALTER TABLE rooms ADD COLUMN '+col+' '+definition)
+            if 'peer' not in {x[1] for x in db.execute('PRAGMA table_info(turns)')}:
+                db.execute("ALTER TABLE turns ADD COLUMN peer TEXT NOT NULL DEFAULT ''")
+            db.execute("CREATE INDEX IF NOT EXISTS turns_room_state ON turns(room,state,peer)")
+        self.path.chmod(0o600)
+
+    @contextlib.contextmanager
+    def db(self, write=False):
+        if self.registered and not (self.root/'installed.json').is_file():
+            raise DeskError('同桌的客户端接入已经回退，工具暂不可用。')
+        db = sqlite3.connect(str(self.path), timeout=7, isolation_level=None)
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute('PRAGMA busy_timeout=7000')
+            db.execute('PRAGMA foreign_keys=ON')
+            db.execute('PRAGMA secure_delete=ON')
+            db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
+            yield db
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def focus(self, rid, *, restarting=False):
+        # The OS launcher sees only the app path, never a message or discussion code.
+        with self.db(True) as db:
+            if restarting:
+                # Include hidden, archived and private turns, even after a policy change.
+                if db.execute("SELECT 1 FROM turns WHERE state IN ('queued','running') LIMIT 1").fetchone():
+                    raise DeskError('仍有回复正在生成或排队。请等回复完成后再更新。')
+                if not rid:
+                    return
+            r=get_room(db,rid)
+            db.execute('INSERT OR REPLACE INTO ui_focus VALUES(1,?,?)',(r['id'],now()+120000))
+
+    def take_focus(self):
+        with self.db() as db:
+            if not db.execute('SELECT 1 FROM ui_focus').fetchone():
+                return ''
+        with self.db(True) as db:
+            row=db.execute('SELECT room FROM ui_focus WHERE expiry>?',(now(),)).fetchone()
+            db.execute('DELETE FROM ui_focus')
+            return row[0] if row else ''
+
+    def touch(self, db, rid, activity=True):
+        if activity:
+            db.execute('UPDATE rooms SET updated=?, version=version+1 WHERE id=?',(now(),rid))
+        else:
+            db.execute('UPDATE rooms SET version=version+1 WHERE id=?',(rid,))
+
+    def _join(self, db, rid, role):
+        t = now()
+        n = db.execute('INSERT OR IGNORE INTO participants(room,role,joined,touched) VALUES (?,?,?,?)',
+                       (rid,role,t,t)).rowcount
+        if n:
+            self.touch(db,rid,False)
+        return bool(n)
+
+    @staticmethod
+    def _set_recipient(db,who):
+        if who not in ('both','codex','gemini'):
+            raise DeskError('请选择 GPT、Gemini 或双方。')
+        db.execute('UPDATE preferences SET recipient=? WHERE id=1',(who,))
+
+    def set_recipient(self,who):
+        with self.db(True) as db:
+            self._set_recipient(db,who)
+
+    def set_preferences(self,p,profiles):
+        future=p.get('future')
+        if (type(future) is not int or not -1<=future<=99999 or
+                any(type(p.get(k)) is not bool for k in ('search','commands')) or
+                p.get('theme') not in ('system','light','dark')):
+            raise DeskError('请检查全局设置和讨论数量。')
+        with self.db(True) as db:
+            self._set_recipient(db,p.get('recipient'))
+            if 'peer_mode' in p:
+                mode=p['peer_mode']
+                if mode not in PEER_MODES:
+                    raise DeskError('请选择自动接话方式。')
+                if mode!=db.execute('SELECT peer_mode FROM preferences WHERE id=1').fetchone()[0]:
+                    db.execute('UPDATE preferences SET peer_mode=? WHERE id=1',(mode,))
+                    for r in db.execute("SELECT id FROM rooms WHERE peer_mode IS NULL").fetchall():
+                        self._cancel_peers(db,r['id'])
+                        self.touch(db,r['id'],False)
+            db.execute('UPDATE preferences SET profiles=?,future=?,search=?,commands=?,theme=? WHERE id=1',
+                       (json.dumps(profiles),future,p['search'],p['commands'],p['theme']))
+
+    def set_theme(self,theme):
+        if theme not in ('system','light','dark'):
+            raise DeskError('外观选项无效。')
+        with self.db(True) as db:
+            db.execute('UPDATE preferences SET theme=? WHERE id=1',(theme,))
+
+    @staticmethod
+    def _route(db,body):
+        default=db.execute('SELECT recipient FROM preferences WHERE id=1').fetchone()[0]
+        return recipient(body,default)
+
+    def create(self, title, actor='me', body=None, target='both', nonce=None, profiles=None, policy=None,
+               default_recipient=None,peer_mode=None):
+        if peer_mode is not None and peer_mode not in PEER_MODES:
+            raise DeskError('请选择自动接话方式。')
+        rid, t = code(), now()
+        with self.db(True) as db:
+            db.execute('INSERT INTO rooms (id,title,created,updated,peer_mode) VALUES (?,?,?,?,?)',
+                       (rid,title_str(title),t,t,peer_mode))
+            if actor in PEER:
+                self._join(db,rid,actor)
+            if profiles:
+                self._configure(db,rid,profiles)
+                if default_recipient is not None:
+                    self._set_recipient(db,default_recipient)
+                if body and actor=='me':
+                    target=self._route(db,body)
+            if policy is None or policy=={'mode':'default'}:
+                future=db.execute('SELECT future FROM preferences').fetchone()[0]
+                if future:
+                    self._policy(db,rid,{'mode':'room'})
+                    db.execute("UPDATE rooms SET policy='inherited' WHERE id=?",(rid,))
+                    if future>0:
+                        db.execute('UPDATE preferences SET future=future-1')
+            else:
+                self._policy(db,rid,policy)
+            post = self._post(db,rid,actor,target,body,nonce) if body is not None else None
+            if post and profiles and actor=='me':
+                self._queue(db,rid,post)
+        return rid, post
+
+    def _configure(self,db,rid,profiles):
+        check_open(get_room(db,rid))
+        db.execute('INSERT OR REPLACE INTO seats VALUES(?,?)',(rid,json.dumps(profiles,ensure_ascii=False)))
+        for who in PEER:
+            self._join(db,rid,who)
+        self.touch(db,rid,False)
+
+    def configure(self,rid,profiles):
+        with self.db(True) as db:
+            self._configure(db,normalize(rid),profiles)
+
+    @staticmethod
+    def _policy(db,rid,value):
+        if not isinstance(value,dict):
+            raise DeskError('请选择确认方式。')
+        mode,n=value.get('mode'),value.get('amount')
+        if mode not in ('review','minutes','posts','rounds','room','rooms','always'):
+            raise DeskError('请选择确认方式。')
+        if mode in ('minutes','posts','rounds','rooms'):
+            max_n=5256000 if mode=='minutes' else 99999
+            if type(n) is not int or not 1<=n<=max_n:
+                raise DeskError('请输入 1 到 %s 之间的整数。'%max_n)
+        if mode in ('rooms','always'):
+            db.execute('UPDATE preferences SET future=?',(n-1 if mode=='rooms' else -1,))
+            mode='inherited'
+        direct=mode not in ('review','rounds')
+        posts=n if mode=='posts' else UNLIMITED if direct else 0
+        until=now()+n*60000 if mode=='minutes' else UNLIMITED if direct else 0
+        db.execute('UPDATE rooms SET policy=?,rounds=?,free_posts=?,free_until=?,epoch=epoch+1 WHERE id=?',
+                   (mode,n if mode=='rounds' else 0,posts,until,rid))
+
+    def restore_defaults(self):
+        with self.db(True) as db:
+            db.execute('UPDATE preferences SET future=0')
+            db.execute("""UPDATE rooms SET policy='review',free_posts=0,free_until=0,
+                          epoch=epoch+1,version=version+1 WHERE policy='inherited'""")
+
+    def join(self, rid, role):
+        with self.db(True) as db:
+            row=get_room(db,rid)
+            check_open(row)
+            return self._join(db,row['id'],role)
+
+    @staticmethod
+    def _member(db, rid, role):
+        p=db.execute('SELECT * FROM participants WHERE room=? AND role=?',(rid,role)).fetchone()
+        if not p:
+            raise DeskError('请先用用户分享的讨论码执行 join。')
+        return p
+
+    def _post(self,db,rid,sender,target,body,nonce=None,grant=None):
+        r=get_room(db,rid)
+        check_open(r)
+        clean(body, MAX_BODY)
+        if sender not in ('codex','gemini','me') or target not in ('codex','gemini','me','both') or sender == target:
+            raise DeskError('请检查消息的发送方和接收方。')
+        if sender in PEER:
+            self._member(db,rid,sender)
+        if nonce:
+            clean(nonce,96,'消息标识')
+            old = db.execute('SELECT * FROM messages WHERE room=? AND sender=? AND nonce=?',
+                             (rid,sender,nonce)).fetchone()
+            if old:
+                if old['body'] != body or old['target']!=target:
+                    raise DeskError('这个消息标识已用于另一条消息。')
+                return dict(old)
+        else:
+            nonce=None
+        t = now()
+        granted = r['policy']=='rounds' and grant==r['epoch']
+        pending = sender!='me' and (flagged(body) or not (granted or (r['free_posts']>0 and r['free_until']>t)))
+        seq=None if pending else r['seq']+1
+        if pending:
+            n=db.execute("SELECT count(*) FROM messages WHERE room=? AND status='pending'", (rid,)).fetchone()[0]
+            if n>=16:
+                raise DeskError('还有 16 条待确认消息，请用户先处理。')
+        else:
+            db.execute('UPDATE rooms SET seq=?, free_posts=free_posts-? WHERE id=?',
+                       (seq,int(sender!='me' and not granted),rid))
+        mid=db.execute("""INSERT INTO messages(room,sender,target,body,created,status,seq,released,nonce)
+                        VALUES(?,?,?,?,?,?,?,?,?)""",(rid,sender,target,body,t,'pending' if pending else 'sent',
+                                                     seq,None if pending else t,nonce)).lastrowid
+        self.touch(db,rid)
+        return dict(db.execute('SELECT * FROM messages WHERE id=?',(mid,)).fetchone())
+
+    def send(self,rid,sender,body,target,nonce=None,trigger=False):
+        with self.db(True) as db:
+            rid=normalize(rid)
+            if trigger and sender=='me':
+                target=self._route(db,body)
+            post=self._post(db,rid,sender,target,body,nonce)
+            if sender=='me' and trigger:
+                self._queue(db,rid,post)
+            return post
+
+    def control(self,rid,op,value=None,mid=None):
+        with self.db(True) as db:
+            r=get_room(db,rid)
+            rid=r['id']
+            if op=='policy':
+                check_open(r)
+                self._policy(db,rid,value)
+            elif op=='archive':
+                if type(value) is not bool:
+                    raise DeskError('请选择归档或恢复。')
+                db.execute('UPDATE rooms SET archived=? WHERE id=?',(value,rid))
+                if value:
+                    self._cancel_peers(db,rid)
+            elif op=='peer_mode':
+                if value is not None and value not in PEER_MODES:
+                    raise DeskError('请选择自动接话方式。')
+                old=self._peer_mode(db,rid)
+                db.execute('UPDATE rooms SET peer_mode=? WHERE id=?',(value,rid))
+                if self._peer_mode(db,rid)!=old:
+                    self._cancel_peers(db,rid)
+            elif op=='permissions':
+                if (not isinstance(value,dict) or set(value)!={'search','commands'} or
+                        any(v is not None and type(v) is not bool for v in value.values())):
+                    raise DeskError('请选择跟随全局、开启或关闭。')
+                db.execute('UPDATE rooms SET search=?,commands=? WHERE id=?',
+                           (value['search'],value['commands'],rid))
+            elif op in ('pause','pin','allow'):
+                if not isinstance(value,bool):
+                    raise DeskError('需要明确选择开启或关闭。')
+                if op=='allow':
+                    check_open(r)
+                    db.execute("UPDATE rooms SET policy='legacy',rounds=0,epoch=epoch+1,free_posts=?, free_until=? WHERE id=?",
+                               (QUOTA if value else 0, now()+DIRECT_MS if value else 0,rid))
+                elif op=='pause':
+                    db.execute("UPDATE rooms SET paused=?,policy='review',rounds=0,epoch=epoch+1,free_posts=0, free_until=0 WHERE id=?",(int(value),rid))
+                    db.execute('UPDATE participants SET listening=0 WHERE room=?',(rid,))
+                    db.execute("UPDATE turns SET state='cancelled',updated=? WHERE room=? AND state IN ('running','queued')",(now(),rid))
+                else:
+                    db.execute('UPDATE rooms SET pinned=? WHERE id=?',(int(value),rid))
+            elif op=='rename':
+                db.execute('UPDATE rooms SET title=? WHERE id=?',(title_str(value),rid))
+            elif op in ('approve','block'):
+                if type(mid) is not int:
+                    raise DeskError('缺少待确认消息。')
+                m=db.execute('SELECT * FROM messages WHERE id=? AND room=?',(mid,rid)).fetchone()
+                if not m or m['status']!='pending':
+                    raise DeskError('这条消息已处理，请刷新记录。')
+                if op=='approve':
+                    check_open(r)
+                    # Replace the local draft, keep no unredacted copy in the released row.
+                    new=m['body'] if value is None else clean(value,MAX_BODY)
+                    db.execute("UPDATE messages SET status='sent', released=?, seq=?,body=?,edited=? WHERE id=?",
+                               (now(),r['seq']+1,new,int(new!=m['body']),mid))
+                    db.execute('UPDATE rooms SET seq=seq+1 WHERE id=?',(rid,))
+                    self._queue_peer(db,rid,mid)
+                else:
+                    db.execute("UPDATE messages SET status='blocked' WHERE id=?",(mid,))
+            elif op=='delete':
+                if value!=r['title']:
+                    raise DeskError('名称未匹配，未删除。')
+                db.execute('DELETE FROM rooms WHERE id=?',(rid,))
+                return
+            else:
+                raise DeskError('不支持这个操作。')
+            self.touch(db,rid,op in ('approve','block'))
+
+    def snapshot(self, selected='', known=0):
+        with self.db() as db:
+            rooms=[dict(r) for r in db.execute("""
+              SELECT r.*, (SELECT count(*) FROM messages m WHERE m.room=r.id) AS total,
+                EXISTS(SELECT 1 FROM turns t WHERE t.room=r.id AND t.grant_epoch=r.epoch
+                       AND t.state IN ('queued','running')) AS finishing_round,
+                (SELECT count(*) FROM messages m WHERE m.room=r.id AND m.status='pending') AS pending
+              FROM rooms r ORDER BY pinned DESC, updated DESC, rowid DESC
+            """)]
+            prefs=db.execute('SELECT * FROM preferences WHERE id=1').fetchone()
+            data={'rooms':rooms,'now':now(),'future':prefs['future'],'default_recipient':prefs['recipient']}
+            data['defaults']=dict(profiles=json.loads(prefs['profiles']) if prefs['profiles'] else None,
+                                  peer_mode=prefs['peer_mode'],peer_limit=PEER_LIMIT,
+                                  search=bool(prefs['search']),commands=bool(prefs['commands']),theme=prefs['theme'])
+            profiles={x['room']:json.loads(x['profiles']) for x in db.execute('SELECT * FROM seats')}
+            for entry in rooms:
+                entry['profiles']=profiles.get(entry['id'])
+                if entry['free_until']<=data['now']:
+                    entry['free_posts']=0
+                if not entry['free_posts'] and not entry['rounds'] and not entry['finishing_round']:
+                    entry['policy']='review'
+            if selected and any(r['id']==selected for r in rooms):
+                meta=next(r for r in rooms if r['id']==selected)
+                data['members']=[dict(x) for x in db.execute(
+                    'SELECT role,joined,seen,touched,listening FROM participants WHERE room=?',(selected,))]
+                if meta['version']!=known:
+                    data['turns']=[dict(x,profile=json.loads(x['profile']),attempts=[]) for x in db.execute(
+                        """SELECT id,role,profile,origin,peer,question,reference,reply,answer,state,stage,summary,
+                                  error,created,updated FROM turns WHERE room=? ORDER BY id""",(selected,))]
+                    by_id={t['id']:t for t in data['turns']}
+                    for a in db.execute("""SELECT a.* FROM attempts a JOIN turns t ON t.id=a.turn
+                                        WHERE t.room=? ORDER BY a.id""",(selected,)):
+                        by_id[a['turn']]['attempts'].append(dict(id=a["id"],profile=json.loads(a["profile"]),
+                            started=a["started"],ended=a["ended"],state=a["state"],queued=a["queued"],metrics=json.loads(a["metrics"])))
+                    data['messages']=[dict(x) for x in db.execute(
+                       """SELECT id,sender,target,body,created,status,seq,released,edited
+                       FROM messages WHERE room=? ORDER BY id""",(selected,))]
+                    for m in data['messages']:
+                        if m['status']=='pending':
+                            m['sensitive']=flagged(m['body'])
+            return data
+
+    def receive(self,rid,role,after=None,wait=0):
+        """The cursor is release order, not draft insertion order. No draft text leaves the desk."""
+        rid=normalize(rid)
+        if type(wait) is not int or not 0<=wait<=45:
+            raise DeskError('wait_seconds 需为 0 至 45 的整数。')
+        if after is not None and (type(after) is not int or after < 0):
+            raise DeskError('after 必须是非负整数。')
+        with self.db(True) as db:
+            room=get_room(db,rid)
+            check_open(room)
+            p=self._member(db,rid,role)
+            offset=p['seen'] if after is None else after
+            if offset>p['seen']:
+                raise DeskError('不能跳过尚未收取的消息。请使用上次返回的 cursor 或省略 after。')
+            marker=now()+wait*1000 if wait else 0
+            db.execute('UPDATE participants SET listening=?,touched=? WHERE room=? AND role=?',
+                       (marker,now(),rid,role))
+        until=time.monotonic()+wait
+        while time.monotonic()<until:
+            with self.db() as db:
+                room=get_room(db,rid)
+                check_open(room)
+                if self._member(db,rid,role)['listening']!=marker:
+                    raise DeskError('本次等待已取消。请在需要时重新收取。')
+                if room['seq']>offset and db.execute(
+                      "SELECT 1 FROM messages WHERE room=? AND seq>? AND sender!=? LIMIT 1",
+                      (rid,offset,role)).fetchone():
+                    break
+            time.sleep(min(.45, max(0,until-time.monotonic())))
+        with self.db(True) as db:
+            room=get_room(db,rid)
+            check_open(room)
+            if wait and self._member(db,rid,role)['listening']!=marker:
+                raise DeskError('本次等待已取消。请在需要时重新收取。')
+            messages=[]
+            size=0
+            for m in db.execute("""SELECT seq,sender,target,body,released,edited AS edited_by_user FROM messages
+                                WHERE room=? AND seq>? AND status='sent' ORDER BY seq LIMIT 40""",
+                                (rid,offset)):
+                if messages and size+len(m['body'])>26000:
+                    break
+                messages.append(dict(m))
+                size+=len(m['body'])
+            seq=messages[-1]['seq'] if messages else offset
+            db.execute('UPDATE participants SET seen=max(seen,?), touched=?,listening=0 WHERE room=? AND role=?',
+                       (seq,now(),rid,role))
+            statuses=[dict(q) for q in db.execute("""SELECT id,status,seq,edited AS edited_by_user FROM messages
+                      WHERE room=? AND sender=? ORDER BY id DESC LIMIT 5""",(rid,role))]
+            return {'room':pretty(rid),'cursor':seq, 'more':seq<room['seq'],
+                    'messages':messages, 'own_recent':statuses,
+                    'peer_joined':bool(db.execute('SELECT 1 FROM participants WHERE room=? AND role=?',
+                                                (rid,PEER[role])).fetchone())}
+
+    def room_info(self,rid,role):
+        with self.db() as db:
+            r=get_room(db,rid)
+            self._member(db,r['id'],role)
+            return {'room':pretty(r['id']),'paused':bool(r['paused']),
+                    'peer_joined':bool(db.execute('SELECT 1 FROM participants WHERE room=? AND role=?',
+                                                (r['id'],PEER[role])).fetchone())}
+
+
+    # Only desktop turns can wake a peer. Original-window MCP tools remain manual.
+    @staticmethod
+    def _profiles(db,rid):
+        row=db.execute('SELECT profiles FROM seats WHERE room=?',(rid,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    @staticmethod
+    def _peer_mode(db,rid):
+        return db.execute("""SELECT coalesce(r.peer_mode,p.peer_mode) FROM rooms r
+                           JOIN preferences p ON p.id=1 WHERE r.id=?""",(rid,)).fetchone()[0]
+
+    @staticmethod
+    def _cancel_peers(db,rid):
+        db.execute("""UPDATE turns SET state='cancelled',updated=? WHERE room=?
+                      AND peer!='' AND state IN ('queued','running')""",(now(),rid))
+
+    def still_running(self,job):
+        with self.db() as db:
+            return bool(db.execute("SELECT 1 FROM attempts WHERE id=? AND ended IS NULL",
+                                   (job['attempt'],)).fetchone())
+
+    def _queue_peer(self,db,rid,mid,resume=False):
+        """Called in the publication transaction. Read only the final approved body."""
+        r=get_room(db,rid)
+        mode=self._peer_mode(db,rid)
+        if r['paused'] or r['archived'] or mode=='off' or r['peer_count']>=PEER_LIMIT:
+            return False
+        source=db.execute("""SELECT m.*,t.upto FROM messages m JOIN turns t ON t.answer=m.id
+            WHERE m.id=? AND m.room=? AND m.status='sent' AND t.room=m.room AND t.state='done'
+            AND t.question IS NULL AND t.role=m.sender""",(mid,rid)).fetchone()
+        if not source or source['sender'] not in PEER:
+            return False
+        if not resume and db.execute("""SELECT 1 FROM messages WHERE room=? AND sender='me'
+                                     AND status='sent' AND seq>?""",(rid,source['upto'])).fetchone():
+            return False  # A newer user message has taken the floor.
+        who=PEER[source['sender']]
+        text=re.sub(r'(?m)^[ \t]*>.*$', '', source['body'])
+        directed=recipient(text,None) in (who,'both')
+        if not directed and mode=='mention' and not resume:
+            return False
+        kind='mention' if directed else 'resume' if resume else 'review'
+        profiles=self._profiles(db,rid)
+        if not profiles or db.execute("SELECT 1 FROM turns WHERE room=? AND origin=? AND role=?",
+                                     (rid,mid,who)).fetchone():
+            return False
+        # Coalesce overlapping messages before the other model has started its check.
+        existing=db.execute("""SELECT id FROM turns WHERE room=? AND role=? AND peer!=''
+                               AND state='queued'""",(rid,who)).fetchone()
+        if existing:
+            db.execute("UPDATE turns SET origin=?,peer=?,upto=?,updated=? WHERE id=?",
+                       (mid,kind,r['seq'],now(),existing['id']))
+        else:
+            db.execute("""INSERT INTO turns(room,role,profile,upto,origin,peer,created,updated)
+                          VALUES(?,?,?,?,?,?,?,?)""",
+                       (rid,who,json.dumps(profiles[who]),r['seq'],mid,kind,now(),now()))
+            db.execute("UPDATE rooms SET peer_count=peer_count+1 WHERE id=?",(rid,))
+        return True
+
+    def resume_peer(self,rid,mid):
+        """Continue an older discussion without inventing a user message."""
+        with self.db(True) as db:
+            r=get_room(db,rid)
+            check_open(r)
+            rid=r['id']
+            if (type(mid) is not int or not db.execute("""SELECT 1 FROM messages WHERE id=? AND room=?
+                    AND status='sent' AND seq=?""",(mid,rid,r['seq'])).fetchone()):
+                raise DeskError('讨论已有新消息，请查看最新进度。')
+            if db.execute("""SELECT 1 FROM turns WHERE room=? AND question IS NULL
+                             AND state IN ('running','queued')""",(rid,)).fetchone():
+                raise DeskError('请等待当前回复完成。')
+            db.execute("UPDATE rooms SET peer_count=0 WHERE id=?",(rid,))
+            if not self._queue_peer(db,rid,mid,resume=True):
+                raise DeskError('这条消息已处理或当前讨论未开启自动接话。')
+            self.touch(db,rid,False)
+
+    def _queue(self,db,rid,post):
+        profiles=self._profiles(db,rid)
+        if not profiles or db.execute('SELECT 1 FROM turns WHERE origin=?',(post['id'],)).fetchone():
+            return
+        self._cancel_peers(db,rid)
+        db.execute("UPDATE rooms SET peer_count=0 WHERE id=?",(rid,))
+        r=get_room(db,rid)
+        grant=None
+        if r['policy']=='rounds' and r['rounds']>0:
+            grant=r['epoch']
+            db.execute('UPDATE rooms SET rounds=rounds-1 WHERE id=?',(rid,))
+        for who in PEER:
+            if post['target'] in (who,'both'):
+                db.execute("""INSERT INTO turns(room,role,profile,upto,origin,grant_epoch,created,updated)
+                            VALUES(?,?,?,?,?,?,?,?)""",
+                            (rid,who,json.dumps(profiles[who]),post['seq'],post['id'],grant,now(),now()))
+
+    def aside(self,rid,who,body,reference=None):
+        clean(body,MAX_BODY)
+        with self.db(True) as db:
+            room=get_room(db,rid)
+            rid=room['id']
+            check_open(room)
+            profiles=self._profiles(db,rid)
+            if who not in PEER or not profiles:
+                raise DeskError('请先选择本次讨论的两位助手。')
+            if reference is not None and (type(reference) is not int or not db.execute(
+                    "SELECT 1 FROM messages WHERE room=? AND id=? AND status='sent'",(rid,reference)).fetchone()):
+                raise DeskError('只能引用本次讨论已发布的消息。')
+            if db.execute("""SELECT 1 FROM turns WHERE room=? AND role=? AND question IS NOT NULL
+                          AND state IN ('queued','running')""",(rid,who)).fetchone():
+                raise DeskError('请等这位助手回答后再追问。')
+            tid=db.execute("""INSERT INTO turns(room,role,profile,upto,question,reference,created,updated)
+                            VALUES(?,?,?,?,?,?,?,?)""",
+                            (rid,who,json.dumps(profiles[who]),room['seq'],body,reference,now(),now())).lastrowid
+            self.touch(db,rid,False)
+            return tid
+
+    def change_turn(self,rid,tid,retry=False):
+        if type(tid) is not int:
+            raise DeskError('未找到这条请求。')
+        with self.db(True) as db:
+            room=get_room(db,rid)
+            check_open(room)
+            row=db.execute('SELECT * FROM turns WHERE room=? AND id=?',(rid,tid)).fetchone()
+            if not row:
+                raise DeskError('请求已不存在。')
+            if retry and row['state'] in ('failed','cancelled'):
+                if row['peer'] and (room['archived'] or row['upto']!=room['seq'] or
+                        self._peer_mode(db,rid) not in ('auto',row['peer']) or
+                        db.execute("""SELECT 1 FROM turns WHERE room=? AND question IS NULL
+                                      AND state IN ('queued','running')""",(rid,)).fetchone()):
+                    raise DeskError('自动接话的条件已变化，请重新发言。')
+                if row['question'] and db.execute("""SELECT 1 FROM turns WHERE room=? AND role=?
+                        AND question IS NOT NULL AND state IN ('running','queued')""",(rid,row['role'])).fetchone():
+                    raise DeskError('请等待当前追问完成。')
+                profile=self._profiles(db,rid)[row['role']]
+                db.execute("""UPDATE turns SET state='queued',profile=?,error='',stage='',summary='',updated=?,
+                              grant_epoch=CASE WHEN (SELECT rounds FROM rooms WHERE id=?)>0 THEN grant_epoch END
+                              WHERE id=?""",(json.dumps(profile),now(),rid,tid))
+            elif not retry and row['state'] in ('queued','running'):
+                if row['peer']:
+                    self._cancel_peers(db,rid)
+                else:
+                    db.execute("UPDATE turns SET state='cancelled',updated=? WHERE id=?",(now(),tid))
+            else:
+                raise DeskError('请求状态已变化，请刷新。')
+            self.touch(db,rid,False)
+
+    def interrupt_turns(self):
+        # Never silently replay a possibly billable request after a crash or normal quit.
+        with self.db(True) as db:
+            db.execute("""UPDATE rooms SET version=version+1 WHERE id IN
+                        (SELECT room FROM turns WHERE state IN ('queued','running'))""")
+            db.execute("UPDATE turns SET state='cancelled',updated=? WHERE state IN ('queued','running')",(now(),))
+
+    def claim(self,who):
+        with self.db(True) as db:
+            # The first two @all responses stay parallel. Review the published board
+            # only after both initial answers have settled, one peer at a time.
+            row=db.execute("""SELECT t.*,r.seq AS current_seq FROM turns t JOIN rooms r ON t.room=r.id
+                WHERE t.role=? AND t.state='queued' AND r.paused=0 AND (t.peer='' OR
+                 (r.archived=0 AND NOT EXISTS (
+                    SELECT 1 FROM turns a WHERE a.room=t.room AND a.question IS NULL AND a.id!=t.id
+                    AND (a.state='running' OR (a.state='queued' AND (a.peer='' OR a.id<t.id))))
+                  AND NOT EXISTS (
+                    SELECT 1 FROM turns a JOIN messages m ON a.answer=m.id WHERE a.room=t.room
+                    AND m.status='pending' AND a.upto>=coalesce((SELECT max(seq) FROM messages
+                        WHERE room=t.room AND sender='me' AND status='sent'),0))))
+                ORDER BY (t.peer!=''),t.id LIMIT 1""",(who,)).fetchone()
+            if not row:
+                return
+            rid=row['room']
+            if row['peer']:
+                row=dict(row,upto=row['current_seq'])
+                db.execute("UPDATE turns SET upto=? WHERE id=?",(row['upto'],row['id']))
+            started=now()
+            db.execute("UPDATE turns SET state='running',updated=? WHERE id=?",(started,row['id']))
+            attempt=db.execute("""INSERT INTO attempts(turn,profile,queued,started) VALUES(?,?,?,?)""",
+                               (row['id'],row['profile'],row['updated'],started)).lastrowid
+            self.touch(db,rid,False)
+            # Freeze at the question's public sequence so @all gets identical context.
+            public=[]
+            sequences=[]
+            released={}
+            previous_side=None
+            size=0
+            for m in db.execute("""SELECT m.sender,m.body,m.seq,m.edited,
+                                   (SELECT a.id FROM turns t JOIN attempts a ON a.turn=t.id
+                                    WHERE t.answer=m.id AND a.state='done' ORDER BY a.id DESC LIMIT 1) AS attempt
+                                   FROM messages m WHERE m.room=? AND m.status='sent'
+                                   AND m.seq<=? ORDER BY m.seq DESC LIMIT 48""",(rid,row['upto'])):
+                if size+len(m['body'])>32000:
+                    break
+                public.append(dict(sender=m['sender'],body=m['body']))
+                sequences.append(m['seq'])
+                if m['sender']==who and not m['edited'] and m['attempt']:
+                    released[m['attempt']]=m['seq']
+                size+=len(m['body'])
+            data={'public':public[::-1]}
+            previous_silent=None
+            if row['peer']:
+                last=db.execute("""SELECT a.id FROM turns t JOIN attempts a ON a.turn=t.id
+                    WHERE t.room=? AND t.role=? AND t.peer!='' AND t.state='silent'
+                    AND a.state='silent' ORDER BY a.id DESC LIMIT 1""",(rid,who)).fetchone()
+                previous_silent=last[0] if last else None
+            if row['question']:
+                prev=db.execute("""SELECT a.id FROM turns t JOIN attempts a ON a.turn=t.id
+                    WHERE t.room=? AND t.role=? AND t.id<? AND t.question IS NOT NULL
+                    AND t.state='done' AND a.state='done' ORDER BY t.id DESC LIMIT 1""",(rid,who,row['id'])).fetchone()
+                previous_side=prev[0] if prev else None
+                data['question']=row['question']
+                if row['reference']:
+                    ref=db.execute("""SELECT sender,body FROM messages WHERE id=? AND room=? AND status='sent'""",
+                                   (row['reference'],rid)).fetchone()
+                    if ref:
+                        data['quote']=dict(ref)
+                history=[]
+                for pair in db.execute("""SELECT question,reply FROM turns WHERE room=? AND role=? AND id<?
+                        AND question IS NOT NULL AND state='done' ORDER BY id DESC LIMIT 8""",(rid,who,row['id'])):
+                    if size+len(pair['question'])+len(pair['reply'])>64000:
+                        break
+                    history.append(dict(pair))
+                    size+=len(pair['question'])+len(pair['reply'])
+                data['private']=history[::-1]
+            flags=db.execute("""SELECT coalesce(r.search,p.search),coalesce(r.commands,p.commands)
+                                FROM rooms r CROSS JOIN preferences p WHERE r.id=? AND p.id=1""",(rid,)).fetchone()
+            return dict(row,profile=json.loads(row['profile']),context=data,attempt=attempt,started=started,
+                        peer_enabled=self._peer_mode(db,rid)!='off',
+                        search=not row['peer'] and bool(flags[0]),commands=not row['peer'] and bool(flags[1]),sequences=sequences[::-1],
+                        released=released,previousSide=previous_side,previousSilent=previous_silent)
+
+    def progress(self,job,stage,summary='',metrics=None):
+        with self.db(True) as db:
+            # Late events from a cancelled attempt must not update its retry.
+            if not db.execute("SELECT 1 FROM attempts WHERE id=? AND turn=? AND ended IS NULL",
+                              (job['attempt'],job['id'])).fetchone():
+                return
+            if metrics is not None:
+                db.execute('UPDATE attempts SET metrics=? WHERE id=?',
+                           (json.dumps(metrics,ensure_ascii=False),job['attempt']))
+            db.execute("UPDATE turns SET stage=?,summary=?,updated=? WHERE id=?",
+                       (stage,summary,now(),job['id']))
+            self.touch(db,job['room'],False)
+
+    def finish(self,job,body='',summary='',error='',silent=False):
+        with self.db(True) as db:
+            t=db.execute("""SELECT t.* FROM turns t JOIN rooms r ON r.id=t.room
+                            JOIN attempts a ON a.turn=t.id AND a.ended IS NULL
+                            WHERE t.id=? AND t.state='running' AND paused=0 AND a.id=?""",
+                         (job['id'],job['attempt'])).fetchone()
+            if not t:
+                return
+            rid=t['room']
+            reply=answer=None
+            state='failed' if error else 'done'
+            if silent and t['peer'] and not error:
+                state='silent'
+                summary=''
+            elif not error:
+                clean(body,MAX_BODY)
+                if t['question'] is not None:
+                    reply=body
+                else:
+                    post=self._post(db,rid,t['role'],'both',body,grant=t['grant_epoch'])
+                    answer=post['id']
+            db.execute("""UPDATE turns SET state=?,updated=?,answer=?,reply=?,error=?,summary=?
+                          WHERE id=?""",(state,now(),answer,reply,error,summary,t['id']))
+            if answer and post['status']=='sent':
+                self._queue_peer(db,rid,answer)
+            self.touch(db,rid,False)

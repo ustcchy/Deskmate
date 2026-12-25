@@ -1,0 +1,38 @@
+.DS_Store
+.runtime/
+.build/
+*.app/
+__pycache__/
+*.sqlite3*
+
+# 本机归档、签名应用、下载的客户端及测试产物
+/dist/
+/versions/
+*.zip
+*.dmg
+*.tar.gz
+*.pkg
+*.py[cod]
+.pytest_cache/
+.venv/
+node_modules/
+*.log
+
+# 本机配置和讨论库
+.env
+.env.*
+*.local
+*.db
+*.db-*
+*.sqlite*
+*.pem
+*.key
+*.p12
+*.mobileprovision
+
+# 独立公开发行工作区与本机认证文件
+/.publish/
+**/hosts.yml
+*.bundle
+*.token
+*.keychain*
