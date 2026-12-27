@@ -17,7 +17,15 @@ with INFO.open("rb") as fp:
     _info = plistlib.load(fp)
 VERSION = _info["CFBundleShortVersionString"]
 IDENTIFIER = _info["CFBundleIdentifier"]
-DIST = CURRENT.parent if CURRENT else HERE.parent / "dist"
+
+
+def release_dir(home):
+    # The checkout and any manually copied app may be inside Documents.
+    # Neither location is a source of installed builds or receipts.
+    return home / "Applications" / "同桌"
+
+
+DIST = release_dir(Path.home())
 
 
 class ReleaseError(Exception):
@@ -37,10 +45,24 @@ def bundle(folder, label):
 
 
 def _local(path, directory):
+    if path == DIST and path.parent.is_symlink():
+        raise ReleaseError("同桌的应用程序目录不能使用符号链接。")
     info = path.lstat()
     kind = stat.S_ISDIR if directory else stat.S_ISREG
     if not kind(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
         raise ReleaseError("应用或更新记录的路径、所有者或写入权限有误。")
+
+
+def build_target():
+    """Only the builder creates the user's install directory."""
+    if DIST.parent.is_symlink() or DIST.is_symlink():
+        raise ReleaseError("同桌的安装目录不能使用符号链接。")
+    DIST.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _local(DIST, True)
+    records = DIST / ".releases"
+    if records.is_symlink() or records.exists():
+        _local(records, True)
+    return bundle(DIST, VERSION)
 
 
 def _fingerprint(app, label):
@@ -91,10 +113,11 @@ def verified(folder, label):
 def latest(folder, newer_than=None):
     """A stray .app or an unregistered work in progress must not become an update."""
     records = folder / ".releases"
-    if not records.exists():
-        raise ReleaseError("没有找到本机构建记录。请从项目的 dist 目录打开同桌。")
-    _local(folder, True)
-    _local(records, True)
+    try:
+        _local(folder, True)
+        _local(records, True)
+    except FileNotFoundError as exc:
+        raise ReleaseError("没有找到本机构建记录。请先运行 make build 安装同桌。") from exc
     floor = version_key(newer_than) if newer_than else (-1,)
     candidates = []
     for record in records.iterdir():
@@ -102,7 +125,12 @@ def latest(folder, newer_than=None):
             key = version_key(record.name)
         except ReleaseError:
             continue
-        if key > floor and bundle(folder, record.name).exists():
+        if key <= floor:
+            continue
+        app = bundle(folder, record.name)
+        if app.is_symlink():
+            raise ReleaseError("更新包不能使用符号链接。")
+        if app.exists():
             candidates.append((key, record.name))
     if not candidates:
         return None
@@ -117,20 +145,32 @@ def launch(app):
 
 
 def retire_older(current, active):
-    """After startup, remove only registered, intact older builds next to this one."""
-    if not current or current.parent.name != "dist" or current != bundle(current.parent, VERSION):
+    """Only a managed installation may clean up other verified releases."""
+    if current != bundle(DIST, VERSION):
         return []
-    folder = current.parent
-    if latest(folder) != VERSION:
+    folder = DIST
+    # Do not resolve paths to running copies outside the managed directory.
+    protected = {Path(p) for p in active}
+    if any(p.parent != folder for p in protected):
         return []
-    protected = {Path(p).resolve() for p in active}
-    removed = []
-    for record in (folder / ".releases").iterdir():
+    # A single installed release needs no startup signature scan or cleanup.
+    _local(folder, True)
+    records = folder / ".releases"
+    _local(records, True)
+    older = []
+    for record in records.iterdir():
         try:
-            if version_key(record.name) >= version_key(VERSION):
-                continue
+            if version_key(record.name) < version_key(VERSION):
+                older.append(record)
+        except ReleaseError:
+            continue
+    if not older or latest(folder) != VERSION:
+        return []
+    removed = []
+    for record in older:
+        try:
             app = verified(folder, record.name)
-            if app.resolve() in protected:
+            if app in protected:
                 continue
             shutil.rmtree(app)
             record.unlink()
@@ -159,7 +199,9 @@ def relaunch(parent, label):
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        if sys.argv[1:] == ["register"]:
+        if sys.argv[1:] == ["target"] and not IN_BUNDLE:
+            print(build_target())
+        elif sys.argv[1:] == ["register"]:
             register(DIST, VERSION)
         elif sys.argv[1:2] == ["retire"] and CURRENT:
             retire_older(CURRENT, sys.argv[2:])
@@ -171,6 +213,6 @@ if __name__ == "__main__":
                 raise ReleaseError("尚未构建同桌，请先运行 make build。")
             launch(bundle(DIST, label))
         else:
-            raise SystemExit("用法：releases.py register | verify | open")
+            raise SystemExit("用法：releases.py target | register | verify | open")
     except (ReleaseError, OSError, ValueError, subprocess.SubprocessError) as exc:
         raise SystemExit("无法登记或打开同桌，请检查本机构建及签名。 " + str(exc))

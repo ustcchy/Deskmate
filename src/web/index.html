@@ -8,6 +8,12 @@
 <title>同桌 · 公共聊天</title>
 <link rel="icon" href="brand.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="markdown.css">
+<link rel="stylesheet" href="workshop.css">
+<script defer src="vendor/markdown-it.min.js"></script>
+<script defer src="vendor/katex.min.js"></script>
+<script defer src="markdown.js"></script>
+<script defer src="workshop.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -16,7 +22,8 @@
   <aside id="rail" class="rail">
     <div class="brand"><img src="brand.svg" alt="" width="34" height="34"><span>同桌</span><small id="app-version"></small>
       <button class="icon-btn rail-close" data-icon="leftPanel" data-action="sidebar" title="收起讨论列表"></button></div>
-    <div class="new-row"><button class="btn primary new" data-action="new" data-icon="plus">新建讨论<kbd>⌘ K</kbd></button></div>
+    <div class="new-row"><button class="btn primary new" data-action="new" data-icon="plus">新建讨论<kbd>⌘ K</kbd></button>
+      <button id="find-all" data-action="find-all" data-icon="search" class="icon-btn" title="搜索所有讨论与摘记 ⇧ ⌘ F"></button></div>
     <div class="rail-head"><span id="rail-heading">我的讨论</span><button data-action="filter-rooms" class="icon-btn" title="查找讨论" data-icon="search"></button></div>
     <div id="room-filter" class="rail-search" hidden><input id="room-q" maxlength="56" aria-label="查找讨论" placeholder="输入讨论名称" autocomplete="off" spellcheck="false"></div>
     <nav id="room-list" aria-label="讨论列表"></nav>
@@ -38,6 +45,7 @@
       <button class="icon-btn rail-open" title="讨论列表" data-action="sidebar" data-icon="leftPanel"></button>
       <div class="bar-title"><h1><button id="room-title" data-action="rename"></button></h1><span id="mode-label" class="pill"></span></div>
       <div class="tools">
+        <button class="btn" data-action="study-open" id="study-open" title="研讨手册" aria-label="研讨手册" data-icon="notebook" hidden><span>研讨</span></button>
         <button class="icon-btn" data-action="search" title="搜索此讨论 ⌘ F" data-icon="search"></button>
         <button class="btn subtle" id="pause" data-action="pause"></button>
         <button class="icon-btn" title="更多操作" data-action="more" data-icon="more"></button>
@@ -52,6 +60,7 @@
     </div>
     <div class="drop" id="more-menu" role="menu" hidden></div>
     <section class="status" id="notice" hidden></section>
+    <section id="study-strip" aria-label="当前研讨" hidden></section>
     <div class="stream-area">
       <div class="stream" id="stream" tabindex="0" aria-label="讨论消息">
         <div class="lane">

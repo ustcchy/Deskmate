@@ -4,9 +4,11 @@ import os
 import subprocess
 import sys
 import releases
+import codex_history
 from store import DeskError, clean, MAX_BODY
 from agents import catalog, validate, system_proxy
 from turns import Runner
+from clients import storage_size,remove_saved
 
 def tools_seen(root):
     values={}
@@ -37,26 +39,42 @@ def dispatch(st,p,runner=None,models=None):
     room=p.get('room','')
     if not isinstance(room,str):
         raise DeskError('请选择一个讨论。')
-    def notify(cancel_room=None,tid=None):
+    if p.get('app_ref') is not None:
+        raise DeskError('已停用手动引用。请在设置中选择 Codex 项目历史范围。')
+    def notify(rid=room):
         if runner:
-            runner.notify(cancel_room,tid)
+            runner.notify(rid)
     if act=='sync':
         selected=st.take_focus() if p.get('take_focus') is True else ''
-        out=st.snapshot(selected or room,0 if selected else p.get('known'))
+        out=st.snapshot(selected or room,0 if selected else p.get('known'),p.get('incremental') is True)
         out['installed']=(st.root/'installed.json').is_file()
         out['appVersion']=releases.VERSION
         out['seen']=tools_seen(st.root) if out['installed'] else {}
         out['focus']=selected
+        out['queues']=runner.status(selected or room) if runner else {}
         out['catalog']=models or catalog()
         if p.get('network') is True:
             out['proxy']=system_proxy().get('HTTPS_PROXY','')
+            out['login']=runner.clients.signin() if runner and runner.clients else 'demo'
+        if p.get('stats') is True and (selected or room) and (p.get('measure') is True or
+                'turns' in out and not any(t['state']=='running' for t in out['turns'])):
+            try:
+                out['workBytes']=storage_size(st.root,st.workspace_names(selected or room))
+            except (DeskError,OSError):
+                out['workBytes']=None
         if runner and runner.quotas:
             out['quotas']=runner.quotas.snapshot(refresh=p.get('stats') is True,
                                                 force=p.get('refresh') is True)
         return out
+    if act=='codex_projects':
+        return {'projects':codex_history.projects()}
+    if act=='codex_login':
+        if not runner or not runner.clients:
+            raise DeskError('请在同桌应用中登录。')
+        return {'login':runner.clients.signin(start=p.get('start') is True)}
     if act=='preferences':
-        st.set_preferences(p,validate(p.get('profiles'),models or catalog()))
-        notify()
+        st.set_preferences(p,validate(p.get('profiles'),models or catalog(),allow_pair=False))
+        notify(None)
         return {'ok':True}
     if act=='theme':
         st.set_theme(p.get('value'))
@@ -65,21 +83,47 @@ def dispatch(st,p,runner=None,models=None):
         profiles=validate(p.get('profiles'),models or catalog())
         body=clean(p['body'],MAX_BODY) if p.get('body') else None
         rid,_=st.create(p.get('title'),body=body,profiles=profiles,policy=p.get('policy'),
-                        default_recipient=p.get('default_recipient'),peer_mode=p.get('peer_mode'))
+                        default_recipient=p.get('default_recipient'),peer_mode=p.get('peer_mode'),
+                        pure_mode=p.get('pure_mode'),peer_limit=p.get('peer_limit'),
+                        quota_stops=p.get('quota_stops'),
+                        codex_memory=p.get('codex_memory'),gemini_memory=p.get('gemini_memory'),
+                        codex_history=p.get('codex_history'))
         if body:
-            notify()
+            notify(rid)
         return {'room':rid}
     if act=='configure':
         st.configure(room,validate(p.get('profiles'),models or catalog()))
         return {'ok':True}
     if act=='recipient':
-        st.set_recipient(p.get('value'))
+        st.set_recipient(p.get('value'),p.get('seat_room'))
         return {'ok':True}
     if act=='send':
         body=clean(p.get('body'),MAX_BODY)
         item=st.send(room,'me',body,None,p.get('nonce'),trigger=True)
         notify()
         return {'id':item['id']}
+    if act=='find_messages':
+        return {'hits':st.find_messages(p.get('query'),p.get('only_marks',False))}
+    if act=='summary_source':
+        return st.research.summary(room,p.get('ids'))
+    if act=='save_summary':
+        return st.research.summary(room,p.get('ids'),clean(p.get('body'),60000,'整理结果'))
+    if act=='bookmark':
+        if 'category' not in p:
+            raise DeskError('请选择摘记分类。')
+        st.research.mark(room,p.get('id'),p['category'],p.get('note',''))
+        return {'ok':True}
+    if act=='study':
+        if p.get('op')=='revise':
+            st.research.revise(room,p.get('id'),p.get('last'),p.get('agenda'))
+            return {'ok':True}
+        if p.get('op')=='start':
+            result={'id':st.research.start(room,p)}
+        else:
+            st.research.action(room,p.get('id'),p.get('op'),p.get('minutes'),p.get('supplement'),p.get('last'))
+            result={'ok':True}
+        notify()
+        return result
     if act=='aside':
         tid=st.aside(room,p.get('who'),p.get('body'),p.get('reference'))
         notify()
@@ -90,19 +134,20 @@ def dispatch(st,p,runner=None,models=None):
         return {'ok':True}
     if act in ('cancel','retry'):
         st.change_turn(room,p.get('id'),act=='retry')
-        notify(room if act=='cancel' else None,p['id'])
+        notify()
         return {'ok':True}
     if act=='defaults':
         st.restore_defaults()
         return {'ok':True}
-    if act in ('rename','pause','allow','policy','pin','approve','block','delete','archive','permissions','peer_mode'):
-        st.control(room,act,p.get('value'),p.get('id'))
-        if act=='delete' or (act=='pause' and p.get('value')):
-            notify(room)
-        elif act in ('approve','block','archive','peer_mode'):
+    if act in ('rename','pause','allow','policy','pin','approve','block','delete','archive',
+               'permissions','peer_mode','codex_memory','gemini_memory','codex_history','pure_mode','peer_limit','stops'):
+        removed=st.control(room,act,p.get('value'),p.get('id'))
+        if act in ('approve','block','archive','peer_mode','delete','pause'):
             notify()
         if runner and runner.clients and (act=='delete' or (act in ('pause','archive') and p.get('value'))):
             runner.clients.drop(room)
+        if act=='delete' and removed:
+            return {'ok':True,'cleanupFailed':remove_saved(st.root,*removed)}
         return {'ok':True}
     raise DeskError('未知的请求。')
 
@@ -112,7 +157,7 @@ def prepare_update(st, request):
     except releases.ReleaseError as exc:
         raise DeskError(str(exc)) from exc
     except PermissionError as exc:
-        raise DeskError('无法读取更新目录。请检查同桌对应用所在文件夹的访问权限。') from exc
+        raise DeskError('无法读取更新目录。请检查 ~/Applications/同桌 的访问权限。') from exc
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         raise DeskError('新版应用未通过完整性检查，已保留当前窗口。') from exc
     if not version:

@@ -1,43 +1,159 @@
-"""Persistent local client transports. Only stdio, no listening port or session resume from disk."""
+"""Persistent conversations. Reconnect each role to its own saved CLI session."""
 import json
+import os
+from pathlib import Path
 import queue
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
 import time
 
-from agents import (CODEX, Stream, client_env, codex_turn, explain_error, gemini_command,
-                    gemini_payload, split_answer, system_proxy, terminate, token_usage)
-from store import DeskError, now
+from agents import (CODEX, AGY, Stream, speaker_key, client_env, codex_turn, client_error, Disconnected, gemini_command,
+                    gemini_payload, mention_text, split_answer, system_proxy, terminate, token_usage)
+from store import DEFAULT_DIR, SESSION_ID, DeskError, private_dir, now, provider
 from releases import VERSION
+import recall
+import codex_history
+import gemini_recall
 
-TIMEOUT=660
+TIMEOUT=30*60  # Maximum silence during generation. RPC acknowledgements use fixed deadlines.
 
 
-def take(inbox,deadline,stop=None):
-    while time.monotonic()<deadline:
+class IdleTimer:
+    """Only activity from the current turn extends its wait. Never store event contents."""
+    def __init__(self,stream):
+        self.stream=stream
+        self.states={}
+        self.until=time.monotonic()+TIMEOUT
+
+    def progress(self):
+        self.until=time.monotonic()+TIMEOUT
+        self.stream.metrics['lastActivity']=now()
+        # Publish a heartbeat without echoing thinking text or command output.
+        if self.stream.last and time.monotonic()-self.stream.published>=5:
+            self.stream.show(self.stream.last[0])
+
+    def item(self,method,item):
+        # A replayed lifecycle event with the same native item ID is not progress.
+        ident=item.get('id')
+        if isinstance(ident,str) and ident and len(ident)<=256:
+            if self.states.get(ident) in (method,'item/completed'):
+                return False
+            if len(self.states)>=10000:
+                self.states.pop(next(iter(self.states)))
+            self.states[ident]=method
+        self.progress()
+        return True
+
+    def gemini(self,msg):
+        kind=msg.get('event')
+        if kind=='init' and 'ready' not in self.stream.metrics:
+            self.progress()
+        elif kind=='step_update':
+            step=msg.get('step_update') or {}
+            idx=step.get('step_index')
+            if type(idx) is not int or not 0<=idx<10000:
+                return
+            old=self.states.get(idx,(None,None,{}))
+            counts=dict(old[2])
+            for k,n in token_usage(step.get('usage')).items():
+                counts[k]=max(n,counts.get(k,0))
+            state=(step.get('step_type') or old[0],step.get('state') or old[1],counts)
+            self.states[idx]=state
+            if state!=old or step.get('text_delta'):
+                self.progress()
+
+
+def codex_env(root):
+    # Never fall back to the user's desktop home or copy sign-in credentials.
+    return dict(client_env(),CODEX_HOME=str(private_dir(root/'Codex').resolve()))
+
+
+def workspace(root,folder,create=False):
+    if not re.fullmatch('[0-9a-f]{32}',folder):
+        raise DeskError('工作目录标识无效。')
+    parent=root/'Workspaces'
+    path=parent/folder
+    if parent.is_symlink() or path.is_symlink():
+        raise DeskError('工作目录不能使用符号链接。')
+    if create:
+        private_dir(parent)
+        private_dir(path)
+    return parent.resolve()/folder
+
+
+def storage_size(root,folders):
+    total=0
+    for folder in folders:
+        path=workspace(root,folder)
+        for base,_,files in os.walk(path):
+            for name in files:
+                try:
+                    p=Path(base)/name
+                    if not p.is_symlink():
+                        total+=p.stat().st_size
+                except OSError:
+                    pass
+    return total
+
+
+def remove_saved(root,folders,sessions):
+    """Only the confirmed room deletion path supplies locally recorded identifiers."""
+    failed=0
+    for folder in folders:
+        try:
+            path=workspace(root,folder)
+            if path.is_dir():
+                shutil.rmtree(path)
+        except (DeskError,OSError):
+            failed+=1
+    for role,sid in sessions:
+        if role not in ('codex','gemini') or not SESSION_ID.fullmatch(sid):
+            failed+=1
+            continue
+        try:
+            command=[str(CODEX),'delete','--force',sid] if role=='codex' else [
+                str(AGY),'conversations','clean','--yes',sid]
+            subprocess.run(command,cwd=root,env=codex_env(root) if role=='codex' else client_env(),
+                           stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                           check=True,timeout=10)
+        except (DeskError,OSError,subprocess.SubprocessError):
+            failed+=1
+    return failed
+
+
+def take(inbox,deadline,stop=None,on_change=None):
+    changed=getattr(stop,'changed',None)
+    idle=isinstance(deadline,IdleTimer)
+    while time.monotonic()<(deadline.until if idle else deadline):
         if stop and stop.is_set():
             raise DeskError('已停止。')
+        if on_change and changed and changed.is_set():
+            changed.clear()
+            on_change()
         try:
-            msg=inbox.get(timeout=.15)
+            msg=inbox.get(timeout=.08 if on_change else .15)
         except queue.Empty:
             continue
         if msg is None:
-            raise DeskError('客户端连接中断，请重试。')
+            raise Disconnected('客户端连接中断，请重试。')
         return msg
-    raise DeskError('等待客户端响应超时，请重试。')
+    if idle:
+        raise DeskError(f'客户端连续 {TIMEOUT/60:g} 分钟没有新进展，已停止等待。重试前请检查工具是否已完成操作。')
+    raise Disconnected('等待客户端响应超时，请重试。')
 
 
 class Pipe:
-    def __init__(self,command):
-        self.tmp=tempfile.TemporaryDirectory(prefix='desk-session-')
-        self.work=self.tmp.name
+    def __init__(self,command,work=None,env=None):
+        self.tmp=None if work else tempfile.TemporaryDirectory(prefix='desk-session-')
+        self.work=str(work) if work else self.tmp.name
         self.proxy=system_proxy()
         self.out_lock=threading.Lock()
         self.closed=False
         self.events=queue.Queue()
-        self.proc=subprocess.Popen(command,cwd=self.work,env=client_env(),stdin=subprocess.PIPE,
+        self.proc=subprocess.Popen(command,cwd=self.work,env=env or client_env(),stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
         self.reader=threading.Thread(target=self._read,daemon=True)
         self.reader.start()
@@ -52,13 +168,14 @@ class Pipe:
                 self.proc.stdin.write(payload)
                 self.proc.stdin.flush()
         except (ValueError,OSError):
-            raise DeskError('客户端已退出，请重试。')
+            raise Disconnected('客户端已退出，请重试。')
 
     def _read(self):
         try:
+            limit=getattr(self,'line_limit',4*1024*1024)
             while True:
-                line=self.proc.stdout.readline(4*1024*1024+1)
-                if not line or len(line)>4*1024*1024:
+                line=self.proc.stdout.readline(limit+1)
+                if not line or len(line)>limit:
                     break
                 try:
                     msg=json.loads(line)
@@ -85,12 +202,13 @@ class Pipe:
         self.reader.join(timeout=1)
         self.proc.stdin.close()
         self.proc.stdout.close()
-        self.tmp.cleanup()
+        if self.tmp:
+            self.tmp.cleanup()
 
 
 class CodexHost(Pipe):
-    """One app-server, separate ephemeral threads. Account reads can run during a turn."""
-    def __init__(self,search=True,commands=True):
+    """Model turns always live in Deskmate, including when lookup tools are enabled."""
+    def __init__(self,search=True,commands=True,root=DEFAULT_DIR):
         self.lock=threading.Lock()
         self.pending={}
         self.seq=0
@@ -103,16 +221,17 @@ class CodexHost(Pipe):
         for k in ('shell_tool','unified_exec'):
             command.extend(['--enable' if commands else '--disable',k])
         # Don't attach MCP clients configured for other windows to these discussions.
-        from pathlib import Path
+        env=codex_env(root)
         try:
-            config=(Path.home()/'.codex/config.toml').read_text()
+            config=(Path(env['CODEX_HOME'])/'config.toml').read_text()
             for name in set(re.findall(r'^\s*\[mcp_servers\.([a-zA-Z0-9_-]+)[.\]]',config,re.M)):
                 command+=['-c','mcp_servers.'+name+'.enabled=false']
         except OSError:
             pass
-        super().__init__(command)
+        super().__init__(command,env=env)
         try:
-            self.call('initialize',{'clientInfo':dict(name='tongzhuo',title='Tongzhuo',version=VERSION)})
+            self.call('initialize',{'clientInfo':dict(name='tongzhuo',title='Tongzhuo',version=VERSION),
+                                    'capabilities':{'experimentalApi':True}})
             self.write(dict(method='initialized'))
             config=self.call('config/read',{'includeLayers':False})['config']
             self.mcp={k:{'enabled':False} for k in (config.get('mcp_servers') or {})}
@@ -124,7 +243,10 @@ class CodexHost(Pipe):
         if 'id' in msg:
             if 'method' in msg:
                 # Auto review happens inside the client. Never silently grant a manual request.
-                if msg['method'] in ('item/commandExecution/requestApproval','item/fileChange/requestApproval'):
+                if (msg['method']=='item/tool/call' and self.active and
+                        (msg.get('params') or {}).get('threadId')==self.active):
+                    self.events.put(msg)
+                elif msg['method'] in ('item/commandExecution/requestApproval','item/fileChange/requestApproval'):
                     self.write({'id':msg['id'],'result':{'decision':'decline'}})
                     self.events.put({'method':'manualApproval','params':msg.get('params',{})})
                 else:
@@ -136,8 +258,13 @@ class CodexHost(Pipe):
                         q.put(msg)
         elif self.active and msg.get('method') in (
                 'turn/started','turn/completed','item/started','item/completed','error',
-                'thread/tokenUsage/updated','item/agentMessage/delta','item/reasoning/summaryTextDelta'):
+                'thread/tokenUsage/updated','item/agentMessage/delta','item/reasoning/summaryTextDelta',
+                'item/commandExecution/outputDelta'):
             if (msg.get('params') or {}).get('threadId')==self.active:
+                if msg['method'] in ('item/reasoning/summaryTextDelta','item/commandExecution/outputDelta'):
+                    params=msg['params']
+                    msg=dict(method=msg['method'],params=dict(threadId=self.active,turnId=params.get('turnId'),
+                                                              delta=bool(params.get('delta'))))
                 self.events.put(msg)
 
     def eof(self):
@@ -156,7 +283,7 @@ class CodexHost(Pipe):
             self.write(dict(id=key,method=method,params=params))
             msg=take(inbox,time.monotonic()+timeout,stop)
             if 'error' in msg:
-                raise DeskError(explain_error(str(msg['error']),'codex'))
+                raise client_error(str(msg['error']),'codex')
             return msg.get('result') or {}
         finally:
             with self.lock:
@@ -171,38 +298,56 @@ class CodexHost(Pipe):
         except DeskError:
             pass
 
-    def start(self,model,search,commands,stop=None,cwd=None):
+    def start(self,model,search,commands,stop=None,cwd=None,resume=None,memory=False,history=False):
         cfg={'web_search':'live' if search else 'disabled','project_doc_max_bytes':0,
              'mcp_servers':self.mcp}
-        result=self.call('thread/start',dict(model=model,ephemeral=True,cwd=cwd or self.work,
+        params=dict(model=model,cwd=str(cwd or self.work),
                          approvalPolicy='on-request',approvalsReviewer='auto_review',
-                         sandbox='workspace-write' if commands else 'read-only',config=cfg),timeout=45,stop=stop)
+                         sandbox='workspace-write' if commands else 'read-only',config=cfg)
+        if resume:
+            params.update(threadId=resume,excludeTurns=True)
+        else:
+            params['ephemeral']=False
+            tools=[t for enabled,t in ((memory,recall.MEMORY_TOOL),(history,codex_history.TOOL)) if enabled]
+            if tools:
+                params['dynamicTools']=tools
+        result=self.call('thread/resume' if resume else 'thread/start',params,timeout=45,stop=stop)
         thread=result['thread']
         if commands and result.get('approvalsReviewer') not in ('auto_review','guardian_subagent'):
             raise DeskError('Codex 未启用自动审批，请关闭执行命令后重试。')
-        if not thread.get('ephemeral') or result.get('model',model)!=model:
-            raise DeskError('Codex 的型号或临时会话设置不匹配。')
+        if (thread.get('ephemeral') is not False or result.get('model',model)!=model or
+                (resume and thread.get('id')!=resume)):
+            raise DeskError('Codex 返回的持久会话或型号与请求不匹配，未发送。')
         return thread['id']
 
+
+def memory_changed(job,previous):
+    return (previous.get('codex_history','off')!=job.get('codex_history','off') or
+            any(bool(previous.get(k))!=bool(job.get(k)) for k in ('codex_memory','gemini_memory')))
 
 
 def incremental(job,previous):
     """Skip history already resident in the same, still-authorized conversation."""
-    if not previous or job['upto']<previous['upto'] or job['id']<=previous['id']:
+    if not previous or job['upto']<previous['upto'] or memory_changed(job,previous):
+        return job
+    interrupted=previous.get('state')=='cancelled' and not previous.get('status')
+    if job['id']<=previous['id'] and not interrupted:
         return job
     own=job.get('released',{}).get(previous['attempt'])
-    silent=job.get('peer') and job.get('previousSilent')==previous['attempt']
-    if job['question'] is None and not own and not silent:
+    silent=job.get('previousSilent')==previous['attempt']
+    if job['question'] is None and not own and not silent and not interrupted:
         # An unconfirmed, blocked, or edited draft cannot remain in the model's context.
         return job
-    if job['question'] is not None and job.get('previousSide')!=previous['attempt']:
+    if job['question'] is not None and job.get('previousSide')!=previous['attempt'] and not interrupted:
         return job
     data=dict(job['context'])
+    consumed=set(job.get('consumed',()))
     data['public']=[m for seq,m in zip(job['sequences'],data['public'])
-                    if seq>previous['upto'] and seq!=own]
+                    if seq>previous['upto'] and seq!=own and seq not in consumed]
     if 'private' in data:
         data['private']=[]
-    return dict(job,context=data,continuing=True)
+    return dict(job,context=data,continuing=True,interrupted=interrupted,
+                switched_to_pure=bool(job.get('pure_mode') and not previous.get('pure_mode')))
 
 
 def codex_counts(obj):
@@ -212,22 +357,26 @@ def codex_counts(obj):
 
 
 def session_key(job):
-    scope='side' if job['question'] is not None else 'peer' if job.get('peer') else 'group'
+    scope='side' if job['question'] is not None else 'group'
     return job['room'],job['role'],scope
 
 
 class Session:
-    def __init__(self,job,host=None):
-        self.host=host
+    def __init__(self,job,store):
+        self.store=store
+        self.work=workspace(store.root,job['folder'],True)
         self.thread=None
-        self.prev=None
+        self.prev=job.get('previous') if job.get('continuing') else None
+        self.native=self.prev['native'] if self.prev else None
+        if self.native and not SESSION_ID.fullmatch(self.native):
+            raise DeskError('已保存的会话编号无效，未发送。')
         self.profile=job['profile']
         self.permissions=(job['search'],job['commands'])
         self.proxy=system_proxy()
         self.key=session_key(job)
-        self.totals={}
-        self.tmp=None
+        self.totals=json.loads(self.prev['totals']) if self.prev else {}
         self.pipe=None
+        self.host=CodexHost(*self.permissions,store.root) if provider(job)=='codex' else None
 
     def usable(self,job):
         client=self.host or self.pipe
@@ -237,20 +386,39 @@ class Session:
     def close(self):
         if self.pipe:
             self.pipe.close()
-        if self.thread and self.host.alive():
-            self.host.forget('thread/unsubscribe',{'threadId':self.thread})
-        if self.tmp:
-            self.tmp.cleanup()
+        if self.host:
+            self.host.close()
+
+    def remember(self,job,sid):
+        if not isinstance(sid,str) or not SESSION_ID.fullmatch(sid) or (self.native and sid!=self.native):
+            raise DeskError('客户端返回的会话编号不匹配，已停止本轮。')
+        self.native=sid
+        self.store.record_session(job,sid,self.totals)
 
     def run(self,job,report,stop):
+        restored=bool(self.prev and not (self.thread or self.pipe))
+        memory_note=None
+        if provider(job)=='gemini' and job.get('gemini_memory') and not stop.is_set():
+            report('正在查阅 Antigravity 记忆')
+            memory,memory_note=gemini_recall.context(job)
+            if memory:
+                job=dict(job,context=dict(job['context'],antigravityMemory=memory))
+        if stop.is_set():
+            raise DeskError('已停止。')
         stream=Stream(job,report)
-        stream.metrics['reused']=bool(self.prev)
+        stream.metrics.update(reused=bool(self.prev),restored=restored,scope=self.key[2])
         stream.metrics['proxy']=self.proxy.get('HTTPS_PROXY','')
-        if self.prev:
+        if restored:
+            stream.show('正在恢复会话','connect','恢复已保存的会话')
+        elif self.prev:
             stream.metrics['ready']=now()
-            stream.show('复用会话','reuse','已复用本次讨论的会话')
+            stream.show('复用会话','reuse','沿用侧边会话' if self.key[2]=='side' else '沿用群聊主会话')
         else:
-            stream.show('正在连接客户端','connect','启动会话')
+            if job.get('previous') and memory_changed(job,job['previous']):
+                stream.show('正在重建会话','history','记忆或历史权限已切换，按本讨论记录重建')
+            elif job.get('previous'):
+                stream.show('正在重建会话','history','上轮未完整发布，按已确认记录重建')
+            stream.show('正在连接客户端','connect','启动持久会话')
             recent=len(job['context']['public'])-(1 if job['question'] is None else 0)
             pairs=len(job['context'].get('private',[]))
             if recent>0 or pairs:
@@ -258,47 +426,157 @@ class Session:
                 if pairs:
                     label+='和 '+str(pairs)+' 组侧边问答'
                 stream.show('正在载入上下文','history',label)
+        if memory_note:
+            stream.show('跨会话记忆','history',memory_note)
+        if job['context'].get('mentions'):
+            stream.show('正在处理补充','mention','结合原问题处理后续插话')
         if self.host:
-            self.codex(job,stream,stop)
+            self.codex(job,stream,stop,restored)
         else:
             if not self.pipe:
-                self.pipe=Pipe(gemini_command(self.profile,*self.permissions))
-            self.pipe.write(gemini_payload(job))
-            deadline=time.monotonic()+TIMEOUT
+                command=gemini_command(self.profile,*self.permissions)
+                if self.native:
+                    command=[*command,'--conversation',self.native]
+                self.pipe=Pipe(command,self.work)
+            if self.native:
+                self.remember(job,self.native)
+            job=self.store.before_prompt(job)
+            payload=gemini_payload(job)
+            stream.metrics['promptChars']=len(payload['message']['content'])
+            if stop.is_set():
+                raise DeskError('已停止。')
+            self.pipe.write(payload)
+            deadline=IdleTimer(stream)
+            confirmed=False
             while True:
+                # agy accepts a new prompt only after the current result.
                 msg=take(self.pipe.events,deadline,stop)
+                data=msg.get(msg.get('event')) or {}
+                sid=msg.get('conversation_id') or data.get('conversation_id')
+                if sid and (not confirmed or sid!=self.native):
+                    self.remember(job,sid)
+                    confirmed=True
+                    if restored:
+                        stream.show('已恢复会话','reuse','已恢复上次的 Gemini 会话')
+                deadline.gemini(msg)
                 stream.gemini(msg)
                 if msg.get('event')=='result':
                     break
+            if stream.done and not confirmed:
+                raise DeskError('Antigravity 未确认会话编号，已停止发布。')
         if not stream.done or not stream.output.strip():
-            raise DeskError(explain_error(stream.error,job['role']))
+            raise client_error(stream.error,provider(job))
+        if self.host:
+            self.remember(job,self.thread)
         self.prev={k:job[k] for k in ('id','upto','attempt')}
-        return split_answer(stream.output)
+        return split_answer(stream.output,stream.pure_mode)
 
-    def codex(self,job,stream,stop):
+    def lookup(self,job,stream,stop,tid,request):
+        """Resolve dynamic tools here, outside both the public board and the event log."""
+        def response(ok,text):
+            return dict(success=ok,contentItems=[dict(type='inputText',text=text)])
+        denied=response(False,'本轮未授权此查询。')
+        if (provider(job)!='codex' or request.get('threadId')!=self.thread or
+                request.get('turnId')!=tid or request.get('namespace') or stop.is_set()):
+            return denied
+        tool,args=request.get('tool'),request.get('arguments')
+        try:
+            if tool==recall.MEMORY_TOOL['name'] and job.get('codex_memory'):
+                stream.show('正在查阅记忆','history','查阅 Codex App 记忆')
+                page=recall.read_memory(args)
+            elif tool==codex_history.TOOL['name'] and self.store.history_allowed(job):
+                action=args.get('action') if isinstance(args,dict) else None
+                if not isinstance(action,str) or action not in codex_history.LABELS:
+                    return response(False,'请选择查询方式。')
+                stream.show('正在查阅项目历史','history',codex_history.LABELS[action])
+                page=codex_history.lookup(job['codex_history'],args,stop)
+                if not self.store.history_allowed(job):
+                    return denied
+                if action=='read':
+                    stream.show('已查阅历史问答','history',f"已读取 {len(page['messages'])} 条问答消息")
+            else:
+                return denied
+            return denied if stop.is_set() else response(True,json.dumps(page,ensure_ascii=False))
+        except DeskError as exc:
+            return response(False,str(exc))
+        except (OSError,ValueError,TypeError,KeyError):
+            return response(False,'本次查询不可用。')
+
+    def codex(self,job,stream,stop,restored):
         host=self.host
+        memory=bool(job.get('codex_memory'))
+        history=provider(job)=='codex' and job.get('codex_history','off')!='off'
         if not self.thread:
-            self.tmp=tempfile.TemporaryDirectory(prefix='desk-codex-')
-            self.thread=host.start(self.profile['model'],*self.permissions,stop=stop,cwd=self.tmp.name)
+            self.thread=host.start(self.profile['model'],*self.permissions,stop=stop,cwd=self.work,resume=self.native,
+                                   memory=memory,history=history)
             stream.codex({'type':'thread.started'})
+            if restored:
+                stream.show('已恢复会话','reuse','已恢复上次的 Codex 会话')
         else:
             stream.thread_started=True
-        # The Codex worker serializes turns. Discard any late notification for a different turn.
+        self.remember(job,self.thread)
         host.active=self.thread
         tid=None
         try:
-            reply=host.call('turn/start',codex_turn(job,self.thread),timeout=45,stop=stop)
+            context=recall.memory_context() if memory else None
+            job=self.store.before_prompt(job)
+            params=codex_turn(job,self.thread)
+            stream.metrics['promptChars']=len(params['input'][0]['text'])
+            if memory:
+                params['additionalContext']=context
+                stream.metrics['promptChars']+=sum(len(c['value']) for c in context.values())
+                stream.show('跨会话记忆','history','已载入 Codex App 记忆摘要' if context else '未找到可用摘要，可按需查询记忆')
+            if stop.is_set():
+                raise DeskError('已停止。')
+            reply=host.call('turn/start',params,timeout=45,stop=stop)
             tid=reply['turn']['id']
             stream.codex({'type':'turn.started'})
-            deadline=time.monotonic()+TIMEOUT
+            deadline=IdleTimer(stream)
             notes=set()
+            def steer():
+                messages=self.store.pending_mentions(job)
+                if not messages:
+                    return
+                public=[dict(m,sender=speaker_key(job,m['sender'])) for m in messages]
+                payload=mention_text(public,bool(job.get('peer') and not job.get('study')),stream.pure_mode)
+                stream.show('正在传递插话','mention','正在把新消息补充到本轮')
+                try:
+                    ack=host.call('turn/steer',dict(threadId=self.thread,expectedTurnId=tid,
+                                  input=[dict(type='text',text=payload)]),timeout=8,stop=stop)
+                    if ack.get('turnId')!=tid:
+                        raise DeskError('插话未能匹配当前回复。')
+                except DeskError:
+                    if stop.is_set():
+                        raise
+                    # Keep draining the original stream, even if its last event arrived
+                    # while we waited for the acknowledgement.
+                    self.store.accept_mentions(job,messages,'waiting')
+                    stream.show('正在继续原回复','mention','插话未获确认，等本轮结束后处理')
+                    return
+                self.store.accept_mentions(job,messages,'steer')
+                deadline.progress()
+                stream.output=stream.summary=''
+                stream.metrics['promptChars']+=len(payload)
+                stream.show('已插入当前回复','mention','Codex 已接收 '+str(len(messages))+' 条插话')
             while True:
-                event=take(host.events,deadline,stop)
+                event=take(host.events,deadline,stop,steer)
                 method=event['method']
                 p=event.get('params') or {}
                 turn=p.get('turn') or {}
+                if method=='item/tool/call':
+                    result=self.lookup(job,stream,stop,tid,p)
+                    host.write({'id':event['id'],'result':result})
+                    if result['success']:
+                        deadline.progress()
+                    continue
                 if p.get('threadId')!=self.thread or (p.get('turnId') or turn.get('id') or tid)!=tid:
                     continue
+                if method in ('item/started','item/completed'):
+                    if not deadline.item(method,p.get('item') or {}):
+                        continue
+                elif method in ('item/agentMessage/delta','item/reasoning/summaryTextDelta',
+                                'item/commandExecution/outputDelta') and p.get('delta'):
+                    deadline.progress()
                 if method=='thread/tokenUsage/updated':
                     sample=p.get('tokenUsage') or {}
                     total=codex_counts(sample.get('total') or {})
@@ -306,7 +584,8 @@ class Session:
                         counted={k:v-self.totals.get(k,0) for k,v in total.items()}
                     else:
                         counted=codex_counts(sample.get('last') or {})
-                    if counted:
+                    if counted and counted!=stream.metrics['usage']:
+                        deadline.progress()
                         stream.metrics['usage']=counted
                         stream.show('正在处理问题')
                     if total:
@@ -360,32 +639,37 @@ class Session:
 
 
 class Clients:
-    """Only idle sessions are pooled. A running session belongs to its role's worker."""
-    def __init__(self):
+    """One CLI per room, participant and group/private conversation, reused while idle."""
+    def __init__(self,store):
+        self.store=store
         self.lock=threading.Lock()
-        self.host_lock=threading.Lock()
-        self.hosts={}
         self.sessions={}
+        self.login_proc=None
         self.closed=False
         self.epochs={}
 
-    def host(self,search=True,commands=True,for_turn=False):
-        key=search,commands
-        with self.host_lock:
-            if self.closed:
-                raise DeskError('已退出。')
-            h=self.hosts.get(key)
-            if not h or not h.alive() or (for_turn and h.proxy!=system_proxy()):
-                if h:
-                    h.close()
-                self.hosts[key]=h=CodexHost(search,commands)
-            return h
+    def signin(self,start=False):
+        with self.lock:
+            if self.login_proc:
+                if self.login_proc.poll() is None:
+                    return 'pending'
+                self.login_proc=None
+            opts=dict(cwd=self.store.root,env=codex_env(self.store.root),stdin=subprocess.DEVNULL,
+                      stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if not CODEX.is_file():
+                return 'missing'
+            if start:
+                self.login_proc=subprocess.Popen([str(CODEX),'login'],start_new_session=True,**opts)
+                return 'pending'
+            try:
+                result=subprocess.run([str(CODEX),'login','status'],timeout=4,**opts)
+                return 'ready' if result.returncode==0 else 'needed'
+            except (OSError,subprocess.TimeoutExpired):
+                return 'needed'
 
     def limits(self,role):
-        from quota import read_windows,windows
-        if role=='codex':
-            return windows(role,self.host().call('account/rateLimits/read',{'excludeResetCreditDetails':True}))
-        return read_windows(role)
+        from quota import read_windows
+        return read_windows(role,self.store.root)
 
     def generate(self,job,report,stop):
         key=session_key(job)
@@ -395,14 +679,14 @@ class Clients:
             session=self.sessions.pop(key,None)
             epoch=self.epochs.get(key[0],0)
         try:
-            if session and session.usable(job):
-                job=incremental(job,session.prev)
-            if not job.get('continuing'):
+            job=incremental(job,job.get('previous'))
+            if (not job.get('continuing') or not session or not session.usable(job)
+                    or session.native!=job['previous']['native']
+                    or session.prev['attempt']!=job['previous']['attempt']):
                 if session:
                     session.close()
                     session=None
-                host=self.host(job['search'],job['commands'],for_turn=True) if job['role']=='codex' else None
-                session=Session(job,host)
+                session=Session(job,self.store)
             answer=session.run(job,report,stop)
             with self.lock:
                 if not self.closed and not stop.is_set() and self.epochs.get(key[0],0)==epoch:
@@ -423,8 +707,6 @@ class Clients:
 
     def close(self):
         self.closed=True
+        if self.login_proc:
+            terminate(self.login_proc)
         self.drop()
-        with self.host_lock:
-            for host in self.hosts.values():
-                host.close()
-            self.hosts.clear()

@@ -5,7 +5,7 @@ from unittest.mock import patch
 BASE=Path(__file__).resolve().parents[1]
 SRC=BASE/'src'
 VERSION=plistlib.loads((SRC/'Info.plist').read_bytes())['CFBundleShortVersionString']
-PKG=Path(os.environ.get('TEST_BUNDLE',str(BASE/'dist'/f'同桌 {VERSION}.app'))).absolute()
+PKG=Path(os.environ.get('TEST_BUNDLE',str(Path.home()/'Applications/同桌'/f'同桌 {VERSION}.app'))).absolute()
 CODEX=shutil.which('codex')
 class Installation(unittest.TestCase):
     def setUp(self):
@@ -27,8 +27,8 @@ class Installation(unittest.TestCase):
         self.runner.parent.mkdir(parents=True)
         for item in ['setup_local.py','releases.py','Info.plist']:
             shutil.copy(SRC/item,self.runner.parent/item)
-        dist=self.runner.parent.parent/'dist'
-        dist.mkdir()
+        dist=self.home/'Applications/同桌'
+        dist.mkdir(parents=True)
         subprocess.run(['/bin/cp','-cR',PKG,dist/f'同桌 {VERSION}.app'],check=True)
     def command(self,op,ok=0):
         proc=subprocess.run(['/usr/bin/python3','-I',str(self.runner),op],env=self.env,text=True,capture_output=True,cwd=str(self.home),timeout=12)

@@ -1,5 +1,8 @@
 """No network, client, installer, or real window is started in these tests."""
+import os
 import plistlib
+import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,7 +20,12 @@ class LocalReleases(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.dist = Path(tmp.name).resolve()
+        self.home = Path(tmp.name).resolve()
+        self.dist = self.home / "Applications/同桌"
+        self.dist.mkdir(parents=True)
+        install = patch.object(releases, "DIST", self.dist)
+        install.start()
+        self.addCleanup(install.stop)
         self.fingerprint = patch.object(releases, "_fingerprint", return_value=b"A"*64)
         self.fingerprint.start()
         self.addCleanup(self.fingerprint.stop)
@@ -34,6 +42,54 @@ class LocalReleases(unittest.TestCase):
         self.assertEqual(releases.latest(self.dist, "2.9.11"), "2.10")
         self.assertIsNone(releases.latest(self.dist, "2.10.0"))
         self.assertIsNone(releases.latest(self.dist, "3.0"))
+
+    def test_sources_and_copied_apps_do_not_choose_their_parent_as_update_root(self):
+        checkout = self.home / "Documents/project"
+        old = checkout / "dist"
+        copied = releases.bundle(old, releases.VERSION)
+        for folder, info in [(checkout / "src", checkout / "src"),
+                             (copied / "Contents/Resources/app", copied / "Contents")]:
+            folder.mkdir(parents=True)
+            shutil.copy(releases.HERE / "releases.py", folder)
+            shutil.copy(releases.INFO, info)
+            with patch.dict(os.environ, HOME=str(self.home)):
+                lib = runpy.run_path(str(folder / "releases.py"))
+                self.assertEqual(lib["DIST"], self.dist)
+        self.assertNotIn("NSDocumentsFolderUsageDescription", plistlib.loads(releases.INFO.read_bytes()))
+        releases.bundle(old, "9999.0").mkdir()
+        releases.register(old, "9999.0")
+        self.add(releases.VERSION)
+        self.assertIsNone(releases.latest(releases.DIST, releases.VERSION))
+        with patch.object(releases, "latest") as lookup:
+            self.assertEqual(releases.retire_older(copied, []), [])
+            lookup.assert_not_called()
+        self.assertTrue(releases.bundle(old, "9999.0").is_dir())
+
+    def test_install_directory_is_created_only_for_builds(self):
+        install = self.home / "empty/Applications/同桌"
+        install.parent.parent.mkdir()
+        with patch.object(releases, "DIST", install):
+            with self.assertRaises(releases.ReleaseError):
+                releases.latest(install)
+            self.assertFalse(install.parent.exists())
+            self.assertEqual(releases.build_target(), releases.bundle(install, releases.VERSION))
+            self.assertEqual(install.stat().st_mode & 0o777, 0o700)
+
+    def test_linked_installation_cannot_redirect_updates_to_documents(self):
+        docs = self.home / "Documents"
+        docs.mkdir()
+        for name in ("Applications", "Applications/同桌", "Applications/同桌/.releases"):
+            fake = self.home / ("linked-" + name.replace("/", "-"))
+            path = fake / name
+            path.parent.mkdir(parents=True)
+            path.symlink_to(docs, target_is_directory=True)
+            folder = releases.release_dir(fake)
+            with self.subTest(name=name), patch.object(releases, "DIST", folder):
+                with self.assertRaises(releases.ReleaseError):
+                    releases.build_target()
+                with self.assertRaises(releases.ReleaseError):
+                    releases.latest(folder)
+                self.assertFalse(list(docs.iterdir()))
 
     def test_reject_non_release_names(self):
         for item in ["v2.9", "2.2-beta", "2.03", "../2.3", "2.2\n", "2.3.1.2", "2.3/abc", None]:
@@ -60,9 +116,18 @@ class LocalReleases(unittest.TestCase):
         with self.assertRaises(releases.ReleaseError):
             releases.latest(self.dist)
 
+    def test_symlinked_app_rejected_and_no_scan_when_current_is_only_install(self):
+        self.add(releases.VERSION)
+        current = releases.bundle(self.dist, releases.VERSION)
+        with patch.object(releases, "latest") as lookup:
+            self.assertEqual(releases.retire_older(current, [current]), [])
+            lookup.assert_not_called()
+        (self.dist / ".releases/9999.0").write_bytes(b"A"*64)
+        releases.bundle(self.dist, "9999.0").symlink_to(self.home / "Documents/hidden.app")
+        with self.assertRaisesRegex(releases.ReleaseError, "链接"):
+            releases.latest(self.dist)
+
     def test_retirement_only_after_verified_startup_and_never_running_or_modified(self):
-        self.dist = self.dist / "dist"
-        self.dist.mkdir()
         for version in ["1.1","1.2","2.0",releases.VERSION]:
             self.add(version)
         current = releases.bundle(self.dist,releases.VERSION)
@@ -70,6 +135,9 @@ class LocalReleases(unittest.TestCase):
         unknown = releases.bundle(self.dist,"1.0")
         unknown.mkdir()
         (self.dist / ".releases/1.2").write_bytes(b"B"*64)
+        other = self.home / "Documents/old copy.app"
+        with patch.object(Path, "resolve", side_effect=AssertionError("outside path resolved")):
+            self.assertEqual(releases.retire_older(current, [other]), [])
         self.assertEqual(releases.retire_older(current,[active,current]),["1.1"])
         for app in [active,current,unknown,releases.bundle(self.dist,"1.2")]:
             self.assertTrue(app.exists())

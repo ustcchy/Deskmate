@@ -4,9 +4,26 @@ import json
 import subprocess
 import tempfile
 import threading
+import time
 
 from agents import AGY, client_env
-from store import PEER, now
+from store import DEFAULT_DIR, LABELS, PEER, now
+
+
+def stop_reason(rules,readings):
+    """Use reported account balances, including activity outside this discussion."""
+    names={'any':'任一窗口','300':'5 小时','1440':'每日','10080':'每周'}
+    for key,threshold in rules.items():
+        role,period=key.split(':')
+        label=LABELS[role]+' '+names[period]
+        rows=[w for w in readings.get(role,()) if period=='any' or str(w['minutes'])==period]
+        if not rows or any(w.get('reset') and w['reset']<=now() for w in rows):
+            return '未能确认 '+label+' 的最新额度，已停止接话。请检查登录、网络或所选窗口。'
+        lowest=min(rows,key=lambda w:w['remaining'])
+        if lowest['remaining']<=threshold:
+            window=names.get(str(lowest['minutes']),str(lowest['minutes'])+' 分钟')
+            return f"{LABELS[role]} {window}额度剩余 {lowest['remaining']:g}%，已达到 {threshold:g}% 停止线。"
+    return ''
 
 
 def _window(minutes, remaining, reset):
@@ -47,11 +64,11 @@ def windows(role,data):
     return sorted(filter(None,result),key=lambda w:w['minutes'])
 
 
-def read_windows(role):
+def read_windows(role,root=DEFAULT_DIR):
     with tempfile.TemporaryDirectory(prefix='desk-limits-') as cwd:
         if role=='codex':
             from clients import CodexHost
-            h=CodexHost()
+            h=CodexHost(root=root)
             try:
                 data=h.call('account/rateLimits/read',{'excludeResetCreditDetails':True})
             finally:
@@ -69,6 +86,8 @@ class Quotas:
     def __init__(self,read=read_windows):
         self.read=read
         self.lock=threading.Lock()
+        self.changed=threading.Condition(self.lock)
+        self.started={}
         self.cache={who:{} for who in PEER}
         self.closed=False
 
@@ -85,14 +104,39 @@ class Quotas:
             if self.cache[who] and now()-self.cache[who].get('checked',0)>8000:
                 self._schedule(who)
 
+    def check(self,rules,stop):
+        """Refresh only selected accounts in parallel. Never trust an old successful cache."""
+        since=time.monotonic()
+        pending={k.split(':')[0] for k in rules}
+        results={}
+        with self.changed:
+            while pending and not self.closed and not stop.is_set():
+                for who in tuple(pending):
+                    d=self.cache[who]
+                    if d.get('busy'):
+                        continue
+                    if self.started.get(who,0)<since:
+                        self._schedule(who)
+                        continue
+                    if not d.get('error'):
+                        results[who]=d.get('windows',[])
+                    pending.remove(who)
+                left=since+24-time.monotonic()
+                if not pending or left<=0:
+                    break
+                self.changed.wait(min(left,.15))
+        return stop_reason(rules,results)
+
     def close(self):
-        with self.lock:
+        with self.changed:
             self.closed=True
+            self.changed.notify_all()
 
     def _schedule(self,who):
         d=self.cache[who]
         if self.closed or d.get('busy'):
             return
+        self.started[who]=time.monotonic()
         d['busy']=True
         try:
             threading.Thread(target=self._poll,args=(who,),daemon=True).start()
@@ -112,3 +156,4 @@ class Quotas:
             d.update(busy=False,checked=at,error=not result)
             if result:
                 d.update(at=at,windows=result)
+            self.changed.notify_all()

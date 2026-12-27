@@ -5,6 +5,9 @@ const qs=(s,el=document)=>el.querySelector(s);
 const qa=(s,el=document)=>Array.from(el.querySelectorAll(s));
 const listen=(id,type,fn)=>$(id).addEventListener(type,fn);
 const paths={
+  notebook:'M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 3v18m3-12h5m-5 4h3',
+  bookmark:'M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-4-6 4Z',
+  quote:'M5 6h5v6l-3 5H4l3-5H4V6h1Zm10 0h5v6l-3 5h-3l3-5h-3V6h1Z',
   update:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 16V8m-3.5 3.5L12 8l3.5 3.5',
   archive:'M3 4h18v4H3zM5 8v12h14V8m-9 4h4',
   settings:'M4 6h7m4 0h5M4 12h3m4 0h9M4 18h10m4 0h2M11 4v4h4V4zM7 10v4h4v-4zM14 16v4h4v-4z',
@@ -41,9 +44,16 @@ const paths={
 };
 const ic=(key)=>`<svg class="i" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]||paths.bubble}"/></svg>`;
 const esc=s=>String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const name={codex:'Codex',gemini:'Gemini',me:'你',both:'双方'};
+const baseName={codex:'Codex',gemini:'Gemini',me:'你',both:'双方'};
+const seat={codex:'a',gemini:'b'};
+function twin(r=room()){return r?.profiles?.gemini?.provider||r?.profiles?.codex?.provider||''}
+function label(w,combo=twin()){return combo&&seat[w]?baseName[combo]+' '+seat[w].toUpperCase():baseName[w]}
+function handle(w,combo=twin()){return combo?seat[w]:w}
+function engine(w){return twin()||w}
+function defaultTarget(){return room()?.seat_recipient||defaultRecipient}
+const name={...baseName,get codex(){return label('codex')},get gemini(){return label('gemini')}};
 const roles=['codex','gemini'];
-const avatar=(role,small=false)=>`<span aria-hidden="true" class="avatar ${role} ${small?'small':''}">${role==='gemini'?'<svg viewBox="0 0 24 24"><path fill="currentColor" d="M11.45 1.3C12.4 7.9 16.1 11.3 22.5 12c-6.4.7-10.1 4.1-11.05 10.7C10.8 16.1 7 12.7 1 12 7 11.3 10.8 7.9 11.45 1.3Z"/><path fill="currentColor" d="M19.5 1.2c.3 2 1.1 2.8 3 3.2-1.9.3-2.7 1.1-3 3.1-.3-2-1.1-2.8-3-3.1 1.9-.4 2.7-1.2 3-3.2Z"/></svg>':role==='codex'?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.4 10 12l-6 5.6m9.5-1H20"/><path d="M13.5 7.4h3.8" opacity=".52"/></svg>':ic('user')}</span>`;
+const avatar=(role,small=false,combo=twin())=>`<span aria-hidden="true" class="avatar ${role} ${small?'small':''}">${(combo&&seat[role]?combo:role)==='gemini'?'<svg viewBox="0 0 24 24"><path fill="currentColor" d="M11.45 1.3C12.4 7.9 16.1 11.3 22.5 12c-6.4.7-10.1 4.1-11.05 10.7C10.8 16.1 7 12.7 1 12 7 11.3 10.8 7.9 11.45 1.3Z"/><path fill="currentColor" d="M19.5 1.2c.3 2 1.1 2.8 3 3.2-1.9.3-2.7 1.1-3 3.1-.3-2-1.1-2.8-3-3.1 1.9-.4 2.7-1.2 3-3.2Z"/></svg>':seat[role]?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.4 10 12l-6 5.6m9.5-1H20"/><path d="M13.5 7.4h3.8" opacity=".52"/></svg>':ic('user')}</span>`;
 qa('[data-icon]').forEach(el=>{
  el.insertAdjacentHTML('afterbegin',ic(el.dataset.icon));
  if(el.title)el.setAttribute('aria-label',el.title);
@@ -56,8 +66,10 @@ const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(14)),x=>x.toStr
 const session=(k,v)=>{try{if(v===undefined)return sessionStorage.getItem('tz.'+k);if(v===null)sessionStorage.removeItem('tz.'+k);else sessionStorage.setItem('tz.'+k,v)}catch{}};
 let locked=true, key='', lastSync=0,connected=true, rooms=[],selected='',messages=[],members=[],version=0,installed=false,seen={};
 let hits=[],hitIndex=0, drafts=new Map(),turns=[],catalog={},future=0, noteTimer, scheduled, modalTask=null,busy=false,hasNew=false;
-let defaultRecipient='both',quotas={},archiveView=false,rowMenu='';
-let defaults={profiles:null,search:true,commands:true,theme:'system',peer_mode:'auto',peer_limit:12};
+let defaultRecipient='both',quotas={},archiveView=false,rowMenu='',workBytes=null;
+let queues={};
+const readUntil=new Map();
+let defaults={profiles:null,search:true,commands:true,codex_memory:false,gemini_memory:false,codex_history:'off',theme:'system',peer_mode:'auto',peer_limit:12,pure_mode:true};
 const themeQuery=matchMedia('(prefers-color-scheme: dark)');
 function applyTheme(){
  theme(defaults.theme==='system'?(themeQuery.matches?'dark':'light'):defaults.theme);
@@ -132,8 +144,9 @@ async function api(action,body={}){
  setConnection(true);return res;
 }
 function lockView(){
+ window.DeskMarkdown.clear();
  locked=true;lastSync++;clearTimeout(scheduled);key='';
- session('selected',null);lastSend=null;modalTask=null;hits=[];resetDemo();document.title='同桌';drafts.clear();turns=[];sideDrafts.clear();sideRef=null;$('side-input').value='';members=[];rooms=[];messages=[];selected='';version=0;
+ workshop.reset();readUntil.clear();session('selected',null);lastSend=null;modalTask=null;hits=[];resetDemo();document.title='同桌';drafts.clear();turns=[];sideDrafts.clear();sideRef=null;$('side-input').value='';members=[];rooms=[];messages=[];selected='';version=0;
  quotas={};$('stats').replaceChildren();$('room-settings').replaceChildren();$('capabilities').replaceChildren();
  if(modal.open)modal.close();
  for(const id of ['room-list','timeline','intro','room-title','notice','modal-body','helper','people','rules','actions','toast','activity','pane-codex','pane-gemini','side-quote','side-stream','side-roles'])$(id).replaceChildren();
@@ -170,6 +183,7 @@ function saveDraft(){
  else drafts.delete(selected);
 }
 function selectRoom(id){
+ if(id!==selected){workshop.reset();workBytes=null;window.DeskMarkdown.clear()}
  saveDraft();saveSide();selected=id;archiveView=!!room()?.archived;turns=[];sideRole='codex';loadSide();version=0;messages=[];members=[];hasNew=false;session('selected',id);
  const draft=drafts.get(id);$('input').value=draft?.value||'';
  $('search').hidden=true;$('query').value='';hits=[];
@@ -189,7 +203,7 @@ function updateScroll(){
 function bottom(){
  $('stream').scrollTop=$('stream').scrollHeight;hasNew=false;updateScroll();
 }
-function setHTML(id,html){ const e=$(id);if(e._html!==html||!e.firstChild&&html){e.innerHTML=html;e._html=html} }
+function setHTML(id,html){ const e=$(id);if(e._html!==html||!e.firstChild&&html){e.innerHTML=html;e._html=html;return true} }
 let firstLoad=true;
 let syncQueue=Promise.resolve();
 // A reconnect and an OS activation can arrive together. A requested room is
@@ -204,11 +218,12 @@ async function readSnapshot(force=false,initial='',refresh=false){
  if(!key||locked)return;
  const ask=++lastSync,old=selected;let ver=version,prevCount=messages.length;
  const stats=currentPanel==='stats'&&!document.hidden&&!frame.classList.contains('details-hidden');
- const r=await api('sync',{room:initial||old,known:force||initial?0:ver,stats,refresh,take_focus:!!(firstLoad||!force&&!modal.open&&!busy)});
+ const r=await api('sync',{room:initial||old,known:force||initial?0:ver,incremental:true,stats,refresh,measure:stats&&(workBytes==null||refresh),take_focus:!!(firstLoad||!force&&!modal.open&&!busy)});
  if(ask!==lastSync||old!==selected||locked)return;
  $('app-version').textContent=r.appVersion||'';
  installed=r.installed;seen=r.seen||{};catalog=r.catalog||{};future=r.future||0;
  quotas=r.quotas||{};
+ queues=r.queues||{};
  if(r.defaults){const changed=defaults.theme!==r.defaults.theme;defaults=r.defaults;if(changed||firstLoad)applyTheme()}
  if(r.default_recipient&&r.default_recipient!==defaultRecipient){
    defaultRecipient=r.default_recipient;
@@ -247,9 +262,34 @@ async function readSnapshot(force=false,initial='',refresh=false){
  const before=JSON.stringify(members),nearEnd=atBottom();
  members=r.members||[];
  const membersChanged=before!==JSON.stringify(members);
- if(r.messages){messages=r.messages;turns=r.turns||[];version=room().version}
+ if(r.workBytes!=null)workBytes=r.workBytes;
+ if(r.progress){
+   for(const p of r.progress){
+     const t=turns.find(x=>x.id===p.id),a=t?.attempts.at(-1);
+     if(!a||a.id!==p.attempt)return readSnapshot(true,selected);
+     Object.assign(t,{stage:p.stage,summary:p.summary,updated:p.updated});
+     a.metrics=p.metrics;
+   }
+   version=room().version;
+ }
+ if(r.messages){
+   messages=r.messages;turns=r.turns||[];version=room().version;
+   workshop.update(r);
+   const published=new Map(messages.filter(m=>m.status==='sent').map(m=>[m.id,m]));
+   for(const t of turns)for(const mention of t.mentions||[]){
+     const msg=published.get(mention.id);
+     if(!msg)continue;
+     const delivery=t.state==='cancelled'?'已停止':t.state==='failed'?'未完成':t.state==='limited'?'已到停止条件':
+       mention.delivery==='steer'?'已插入本轮':mention.delivery==='skipped'?'不再接话':
+       mention.delivery==='merged'?(t.state==='queued'?'将一起回复':'已合并本轮'):
+       mention.delivery==='next'?(t.state==='queued'?'补充已排队':active(t)?'正在处理补充':'已处理补充'):
+       mention.delivery==='resume'?(active(t)?'正在合并续答':'已合并续答'):
+       (engine(t.role)==='gemini'||mention.delivery==='waiting')?'本轮结束后处理':'正在插话';
+     (msg.interjections??=[]).push(name[t.role]+' '+delivery);
+   }
+ }
  if(listChanged||force)renderRooms();
- if(force||r.messages||membersChanged||listChanged){
+ if(force||r.messages||membersChanged||listChanged&&!r.progress){
    if(!nearEnd&&messages.length>prevCount&&ver>0)hasNew=true;
    renderBar();renderInfo();renderTimeline((nearEnd&&!$('query').value)||!ver);renderComposer();
  }else renderInfo();
@@ -292,14 +332,18 @@ function renderRooms(){
  $('archives').classList.toggle('current',archiveView);
  const count=rooms.filter(r=>r.archived).length;
  setHTML('archives',ic(archiveView?'leftPanel':'archive')+(archiveView?'返回我的讨论':'已归档')+(count?' <span class="push">'+count+'</span>':''));
- $('preferences').disabled=!key;
+ $('preferences').disabled=!key;$('find-all').disabled=!key;
  for(const r of rooms){
    if(!!r.archived!==archiveView||(q&&!r.title.toLowerCase().includes(q)))continue;
-   const sub=[today(r.updated)?fmt(r.updated):day(r.updated),r.paused?'已暂停':r.total+' 条消息'];
+   if(!readUntil.has(r.id)||r.id===selected&&!document.hidden)readUntil.set(r.id,r.seq);
+   const unread=Math.max(0,r.seq-readUntil.get(r.id));
+   const status=r.paused?'已暂停':r.pending?'待确认':r.working?(r.study_state==='active'?'研讨中':'正在回复'):
+      r.study_state==='paused'?'研讨暂停':r.last_state==='failed'?'未完成':r.last_state==='limited'?'额度或次数受限':'';
+   const sub=[today(r.updated)?fmt(r.updated):day(r.updated),status||r.total+' 条消息'];
    if(drafts.get(r.id)?.value&&r.id!==selected)sub.push('草稿');
-   const row=`<div><b>${esc(r.title)}</b><span>${sub.join(' · ')}</span></div>${r.pending?`<strong class="dotnum" title="待确认">${r.pending}</strong>`:''}`;
+   const row=`<div><b>${esc(r.title)}</b><span>${sub.join(' · ')}</span></div>${r.pending||unread?`<strong class="dotnum" title="${r.pending?'待确认':'未读'}">${r.pending||unread}</strong>`:r.working?'<i class="light"></i>':''}`;
    const attrs=`data-room="${r.id}"`;
-   const item=btn('select',r.pinned?'pin':'bubble',row,'room'+(r.id===selected?' active':''),`data-id="${r.id}" aria-current="${r.id===selected?'true':'false'}"`);
+   const item=btn('select',r.pinned?'pin':r.study_state?'notebook':'bubble',row,'room'+(r.id===selected?' active':''),`data-id="${r.id}" aria-current="${r.id===selected?'true':'false'}"`);
    const menu=btn('room-menu','more','','icon-btn row-more',attrs+` title="管理讨论" aria-label="管理讨论 ${esc(r.title)}" aria-expanded="${rowMenu===r.id}"`);
    html+=`<div class="room-entry">${item}${menu}</div>`;
    if(rowMenu===r.id)html+='<div class="row-options">'+
@@ -311,7 +355,7 @@ function renderRooms(){
     if(html)html+='<div class="room-divider"></div>';
     html+=btn('select','demo','<div><b>演示对话</b><span>试用收发与确认</span></div>','room'+(isDemo()?' active':''),'data-id="demo"');
  }
- if(!archiveView&&rooms.length===0&&!q&&key)html+='<p class="empty-note">新建讨论，选择 Codex 和 Gemini。</p>';
+ if(!archiveView&&rooms.length===0&&!q&&key)html+='<p class="empty-note">新建讨论，选好两位助手即可开始。</p>';
  setHTML('room-list',html);
 }
 
@@ -320,8 +364,10 @@ const panelNames=['stats','thoughts','private','settings'];
 let currentPanel='stats',sideRole='codex',sideDrafts=new Map(),sideRef=null;
 const active=t=>['queued','running'].includes(t.state);
 const peerMode=r=>r?.profiles&&!r.archived?(r.peer_mode??defaults.peer_mode):'off';
+const peerLimit=r=>r?.peer_limit??defaults.peer_limit;
+const limitLabel=n=>n===0?'不限':n+' 次';
 const peerLabels={auto:'自动判断',mention:'仅互相 @',off:'关闭'};
-const peerLabel=t=>({mention:'收到点名',review:'判断是否接话',resume:'继续讨论'})[t.peer];
+const peerLabel=t=>({mention:'收到点名',review:'判断是否接话',resume:'继续讨论',study:workshop.step(t)?.label||'联合研讨'})[t.peer];
 const level=e=>levelNames[e]||e;
 const profileLabel=p=>p?esc(p.name)+' · '+esc(level(p.effort)):'';
 const defaultLabel=()=>future<0?'以后新建的讨论均直发':future?'接下来 '+future+' 个新讨论直发':'新讨论默认逐条确认';
@@ -359,6 +405,7 @@ function policyLabel(r){
 function renderBar(){
  const r=room();
  if(!r)return;
+ workshop.render();
  $('room-title').textContent=r.title;
  $('room-title').title=isDemo()?r.title:'点击重命名 · '+r.title;
  $('room-title').disabled=isDemo();
@@ -410,33 +457,54 @@ function renderInfo(){
  if(currentPanel==='stats')renderStats();
 }
 function turnState(t){
+ if(t.state==='limited')return '已触发停止条件';
+ const queue=queues[t.role+(t.question?'-side':'')];
+ if(active(t)&&queue)return queue;
+ if(t.state==='queued'&&t.stage)return t.stage;
  if(t.state==='silent')return '已看过，未发言';
+ if(active(t)&&t.mentions?.some(m=>m.delivery==='waiting'||engine(t.role)==='gemini'&&m.delivery==='pending'))return '正在回复，补充已排队';
+ if(active(t)&&t.mentions?.some(m=>m.delivery==='pending'))return '正在传递插话';
  if(t.peer&&t.state==='queued'&&pending().length)return '等待发言确认';
+ if(t.state==='queued'&&t.mentions?.some(m=>m.delivery==='merged'))return '等待一起回复';
  if(t.state==='done'){
    if(t.question)return '已单独回复';
    return {sent:'已发布',blocked:'已拦下',pending:'待确认'}[rows().find(m=>m.id===t.answer)?.status]||'已完成';
  }
- return {failed:'未完成',cancelled:'已停止',running:t.stage||'正在连接',queued:'等待回复'}[t.state];
+ return {failed:'未完成',cancelled:'已停止',running:t.stage||'正在连接',queued:'本机排队，尚未调用模型'}[t.state];
 }
 function turnButton(t){
+ if(!active(t)&&workshop.step(t))return '';
  if(room()?.paused||['done','silent'].includes(t.state))return '';
- if(t.peer&&!active(t)&&(peerMode(room())==='off'||!rows().some(m=>m.id===t.origin&&m.seq===room().seq)))return '';
+ if(t.state==='limited')return t.upto===room().seq&&peerMode(room())!=='off'?
+   btn('retry','play','检查并继续','inline-action','data-id="'+t.id+'"'):'';
+ if(t.peer&&!active(t)&&(peerMode(room())==='off'||t.upto!==room().seq))return '';
  return btn(active(t)?'cancel-turn':'retry',null,active(t)?'停止':'重试','inline-action',`data-id="${t.id}"`);
+}
+function activityClock(t){
+ if(!active(t))return '';
+ const a=lastTry(t),m=a?.metrics;
+ const since=stamp=>'<time data-clock="'+Number(stamp)+'"></time>';
+ if(!a)return '<small>本机等待 '+since(t.updated)+'</small>';
+ const stamp=m?.lastActivity||m?.ready;
+ const note=stamp&&Date.now()-stamp>=30000?' · 距上次进展 '+since(stamp):'';
+ return '<small title="生成中，连续 30 分钟没有新进展才停止等待">'+
+   (m?.ready?(m.firstPublic?'已收到公开内容':'客户端已就绪'):'正在准备请求')+' · 用时 '+since(a.started)+note+'</small>';
 }
 function renderActivity(){
  const last=rows().find(m=>m.seq===room().seq&&m.status==='sent');
  const latestUser=rows().filter(m=>m.sender==='me').at(-1);
- const items=turns.filter(t=>!t.question&&(active(t)||(t.peer?t.state==='failed'&&t.origin===last?.id:
-   t.state!=='done'&&t.origin===latestUser?.id)));
- const canContinue=last&&roles.includes(last.sender)&&!room().paused&&peerMode(room())!=='off'&&
+ const items=turns.filter(t=>!t.question&&(active(t)||(t.state==='limited'&&t.upto===last?.seq)||(t.peer?t.state==='failed'&&t.upto===last?.seq:
+   t.state!=='done'&&(t.origin===latestUser?.id||t.mentions?.some(m=>m.id===latestUser?.id)))));
+ const canContinue=last&&!workshop.owns(last.id)&&!last.interjections&&roles.includes(last.sender)&&!room().paused&&peerMode(room())!=='off'&&
    !pending().length&&!turns.some(t=>!t.question&&active(t))&&turns.some(t=>t.answer===last.id)&&!turns.some(t=>t.peer&&t.origin===last.id);
- const next=last?.sender==='codex'?'Gemini':'Codex';
+ const next=name[last?.sender==='codex'?'gemini':'codex'];
  const resume=canContinue?'<div class="peer-resume">'+
-   (room().peer_count>=defaults.peer_limit?'<span>已到本轮接话上限</span>':'')+
+   (peerLimit(room())&&room().peer_count>=peerLimit(room())?'<span>已到本轮接话上限</span>':'')+
    btn('resume-peer','play','继续讨论 · '+next+' 接话','inline-action',`data-id="${last.id}" title="请 ${next} 根据最后一条公开消息继续，会使用模型额度"`)+'</div>':'';
  setHTML('activity',items.map(t=>`<div class="job-line ${t.state}">${avatar(t.role,true)}
    <div>${btn('panel','',name[t.role]+' · '+(t.peer?peerLabel(t)+' · ':'')+esc(turnState(t)),'inline-action','data-tab="thoughts"')}
-   ${t.error?'<small>'+esc(t.error)+'</small>':''}</div>${turnButton(t)}</div>`).join('')+resume);
+   ${activityClock(t)}${t.error?'<small>'+esc(t.error)+'</small>':''}</div>${turnButton(t)}</div>`).join('')+resume);
+ for(const clock of qa('#activity [data-clock]'))clock.textContent=duration(Date.now()-Number(clock.dataset.clock));
 }
 const number=n=>n==null?'—':n.toLocaleString('zh-CN');
 const percent=n=>n>0&&n<.01?'<0.01':n>99.99&&n<100?'>99.99':n.toLocaleString('zh-CN',{maximumFractionDigits:2});
@@ -474,11 +542,11 @@ function quotaPanel(who){
    if(w.reset&&w.reset<=Date.now())return `<div class="meter">${label} · 等待重置后的数据</div>`;
    return `<div class="meter">
      <div><span>${label}</span><small>已用 ${esc(percent(100-w.remaining))}%</small><b>剩余 ${esc(percent(w.remaining))}%</b></div>
-     <progress aria-label="${name[who]} ${label}剩余" max="100" value="${w.remaining}"></progress>
+     <progress aria-label="${baseName[who]} ${label}剩余" max="100" value="${w.remaining}"></progress>
      <small>${w.reset?day(w.reset)+' '+fmt(w.reset)+' 重置':'重置时间未提供'}</small></div>`;
  }).join('');
  const notice=!key?'独立演示无法查询额度':d.error?'暂时无法更新，请检查'+(who==='codex'?' Codex':' Antigravity')+' 登录和网络。':!items.length?'正在读取账户额度…':'';
- return `<div class="quota quota-${who}"><h4>${avatar(who,true)}${name[who]}<small class="push">${stamp}</small></h4>${bars}${notice?'<small>'+notice+'</small>':''}</div>`;
+ return `<div class="quota quota-${who}"><h4>${avatar(who,true,'')}${baseName[who]}<small class="push">${stamp}</small></h4>${bars}${notice?'<small>'+notice+'</small>':''}</div>`;
 }
 function sumUsage(list){
  const entries=list.map(a=>a.metrics.usage).filter(u=>u?.total!=null);
@@ -500,38 +568,46 @@ function modelStats(who,list){
     <h4>${avatar(who,true)}${name[who]}<small>${coverage}</small><b class="push">${number(u.total)} <small>tokens</small></b></h4>
     ${list.length?`<div class="token-grid">${tokenBreakdown(u)}</div>
     <details data-key="break-${who}"><summary>按型号与对话查看</summary>
-      ${byModel}${['直接回复','自动接话','侧边对话'].map((l,i)=>{
+      ${byModel}${['直接回复','自动接话','侧边对话','联合研讨'].map((l,i)=>{
         const rows=list.filter(a=>a.kind===i);
         return rows.length?`<div class="delta-line">${l} · ${rows.length} 次<span>${number(sumUsage(rows).total)} tokens</span></div>`:'';
       }).join('')}</details>`:''}
  </div>`;
 }
+function storageLabel(bytes){
+ if(bytes==null)return '—';
+ const k=bytes<1024?0:Math.min(3,Math.floor(Math.log(bytes)/Math.log(1024)));
+ return (bytes/1024**k).toLocaleString('zh-CN',{maximumFractionDigits:1})+' '+['B','KiB','MiB','GiB'][k];
+}
 function renderStats(){
- const list=turns.flatMap(t=>t.attempts.map(a=>({...a,role:t.role,kind:t.question?2:t.peer?1:0})));
- const peers=list.filter(a=>a.kind===1);
- const legacy=turns.filter(t=>!active(t)&&!t.attempts.length).length;
+ const list=turns.flatMap(t=>t.attempts.map(a=>({...a,role:t.role,kind:t.question?2:workshop.step(t)?3:t.peer?1:0})));
+ const peers=list.filter(a=>a.kind===1),research=list.filter(a=>a.kind===3);
+ const legacy=turns.filter(t=>!active(t)&&!['limited','cancelled'].includes(t.state)&&!t.attempts.length).length;
  const working=list.some(a=>!a.ended),busy=roles.some(w=>quotas[w]?.busy);
  const partial=list.filter(a=>a.metrics.usage?.total!=null&&!a.metrics.settled).length;
  const detail=`<h3>账户额度${btn('refresh-quota','reset',busy?'刷新中':'刷新','inline-action push',!key||busy?'disabled':'')}</h3>
-    ${roles.map(quotaPanel).join('')}
+    ${(twin()?[twin()]:roles).map(quotaPanel).join('')}${twin()?'<small class="muted">两位助手共用账户额度，用量按会话分开统计。</small>':''}
     <div class="usage-title"><h3>本次讨论用量</h3><b>${number(sumUsage(list).total)} <small>tokens</small></b></div>
     ${list.length?`<small>群聊和侧边对话共 ${list.length} 次请求，含重试${working?' · 进行中':''}</small>`:''}
     ${list.length?roles.map(w=>modelStats(w,list.filter(a=>a.role===w))).join(''):`<div class="stats-empty">${isDemo()?'演示对话没有模型用量。':legacy?'这次讨论还没有新版的用量记录。':'发送消息后，这里会汇总两位助手的用量。'}</div>`}
+    ${research.length?`<small>其中联合研讨 ${research.length} 次 · ${number(sumUsage(research).total)} tokens</small>`:''}
     ${peers.length?`<small>其中自动接话 ${peers.length} 次 · ${number(sumUsage(peers).total)} tokens，${peers.filter(a=>a.state==='silent').length} 次未发言</small>`:''}
     ${legacy?`<small>有 ${legacy} 条请求没有用量记录，未计入合计。</small>`:''}
     ${partial?`<small>有 ${partial} 次仅收到分步用量，已按已报部分计入。</small>`:''}
+    ${isDemo()?'':`<div class="usage-title"><h3>工作文件</h3><b>${storageLabel(workBytes)}</b></div>`}
     ${list.length?'<small class="stats-note">账户百分比包含其他窗口。本次讨论只累加同桌的用量。</small>':''}`;
  setPanel($('stats'),detail);
 }
 function phaseLine(icon,label,time){
  return `<div class="phase-line">${ic(icon)}<span>${esc(label)}</span><time>${time}</time></div>`;
 }
-function progressLog(a,who,summary=''){
+function progressLog(a,who,summary='',history=false){
  const m=a.metrics,ev=m.events||[];
  let log=a.started-a.queued>50?phaseLine('hour','已排队',offset(a.started-a.queued)):'';
  for(const [i,e] of ev.entries()){
+   if(i===4&&m.omitted)log+='<small class="phase-extra">中间省略 '+number(m.omitted)+' 条进展</small>';
    const delta=offset(e.at-a.queued);
-   const icon={reuse:'arrows',web:'web',webDone:'checks',command:'terminal',commandDone:'check',review:'shield',connect:'plug',ready:'check',start:'arrowUp',retry:'reset',step:'check',checkpoint:'checks',work:'spark',answer:'bubble',finish:'check',summary:'spark',note:'edit'}[e.kind];
+   const icon={mention:'bubble',reuse:'arrows',web:'web',webDone:'checks',command:'terminal',commandDone:'check',review:'shield',connect:'plug',ready:'check',start:'arrowUp',retry:'reset',step:'check',checkpoint:'checks',work:'spark',answer:'bubble',finish:'check',summary:'spark',note:'edit'}[e.kind];
    if(e.kind==='connect'&&m.ready)continue;
    if(e.kind==='start'&&m.ready&&e.at-m.ready<100)continue;
    if(e.kind==='finish'&&['answer','step','checkpoint'].includes(ev[i-1]?.kind)&&e.at-ev[i-1].at<100)continue;
@@ -545,6 +621,8 @@ function progressLog(a,who,summary=''){
  if(!a.ended&&m.ready&&!m.firstPublic&&!m.terminal){
    log+='<small class="phase-extra">等待首条公开内容 · <time data-clock="'+m.ready+'"></time></small>';
  }
+ if(!a.ended&&m.lastActivity&&!m.terminal)log+='<small class="phase-extra">距上次进展 <time data-clock="'+m.lastActivity+'"></time></small>';
+ if(a.ended&&m.failure&&a.state==='failed'&&history)log+='<p class="danger">'+esc(m.failure)+'</p>';
  if(a.ended&&m.terminal&&a.ended-m.terminal>200)log+=phaseLine('checks','完成本机处理',offset(a.ended-a.queued));
  const u=m.usage||{};
  if(m.promptChars)log+=`<small class="phase-extra">提示词 ${number(m.promptChars)} 字符${m.outputChars?' · 答复 '+number(m.outputChars)+' 字符':''}</small>`;
@@ -553,14 +631,16 @@ function progressLog(a,who,summary=''){
 }
 function reasonRow(t,latest){
  const a=lastTry(t),queued=a?.queued||(t.state==='queued'?t.updated:t.created);
- const source=rows().find(m=>m.id===t.origin);
+ const source=rows().find(m=>m.id===(t.reference||t.origin));
  const prompt=(t.peer?peerLabel(t)+' · '+name[source?.sender]+' 说「':'')+(source?.body||'')+(t.peer?'」':'');
+ const additions=(t.mentions||[]).map(x=>rows().find(m=>m.id===x.id&&m.status==='sent')).filter(Boolean)
+   .map(m=>`<div class="reason-query mention-query" title="${esc(m.body)}">${name[m.sender]}插话 · ${esc(m.body)}</div>`).join('');
  const clock=active(t)?`<time data-clock="${queued}"></time>`:duration((a?.ended||t.updated)-queued);
  const timeline=a?progressLog(a,t.role,t.summary):t.summary?'<p>'+rich(t.summary)+'</p>':'';
  const usage=liveUsage(t);
- const history=t.attempts.filter(x=>x!==a).map((prev,i)=>`<details data-key="prev-${prev.id}"><summary>第 ${i+1} 次 · ${profileLabel(prev.profile)} · ${duration(prev.ended-prev.queued)}</summary>${progressLog(prev,t.role)}</details>`).join('');
+ const history=t.attempts.filter(x=>x!==a).map((prev,i)=>`<details data-key="prev-${prev.id}"><summary>第 ${i+1} 次 · ${profileLabel(prev.profile)} · ${duration(prev.ended-prev.queued)}</summary>${progressLog(prev,t.role,'',true)}</details>`).join('');
  const content=`<div class="reason-meta">${fmt(queued)} · ${profileLabel(t.profile)}</div>
-  <div class="reason-query" title="${esc(prompt)}">${esc(prompt)}</div>
+  <div class="reason-query" title="${esc(prompt)}">${esc(prompt)}</div>${additions}
   <div class="reason-status ${t.state}"><span>${esc(turnState(t))}</span>${turnButton(t)}</div>
   ${usage?`<div class="turn-usage">${usage}</div>`:''}
   ${t.error?'<p class="danger">'+esc(t.error)+'</p>':''}
@@ -574,11 +654,11 @@ function renderThoughts(){
  for(const who of roles){
    const list=turns.filter(t=>t.role===who&&!t.question).reverse();
    const pane=$('pane-'+who),pos=qs('.reason-scroll',pane)?.scrollTop||0;
-   const meter=quotas[who],w=meter?.windows?.find(x=>!x.reset||x.reset>Date.now());
+   const meter=quotas[engine(who)],w=meter?.windows?.find(x=>!x.reset||x.reset>Date.now());
    const quota=w&&!meter.error&&Date.now()-meter.at<90000?
      btn('panel','','账户 · '+windowName(w.minutes)+'剩 '+esc(percent(w.remaining))+'%','turn-quota push',
          'data-tab="stats" title="账户剩余额度，更新于 '+fmt(meter.at,true)+' · 查看统计"'):'';
-   const empty=isDemo()?'演示里没有真实的模型调用。':withModels()?'发一条 @'+who+' 或 @all 消息后，进度会显示在这里。':'接入模型后可查看群聊进度。';
+   const empty=isDemo()?'演示里没有真实的模型调用。':withModels()?'发一条 @'+handle(who)+' 或 @all 消息后，进度会显示在这里。':'接入模型后可查看群聊进度。';
    setPanel(pane,`<h3>${avatar(who,true)}${name[who]}${list.some(active)?'<span class="light"></span>':''}${quota}</h3>
      <div class="reason-scroll">${list.length?list.map((t,i)=>reasonRow(t,i===0||active(t))).join(''):'<p class="empty-reason">'+empty+'</p>'}</div>`);
    for(const clock of qa('[data-clock]',pane))clock.textContent=duration(Date.now()-Number(clock.dataset.clock));
@@ -610,7 +690,7 @@ function renderSide(stick=false){
      ${ref?'<blockquote>'+esc(name[ref.sender]+' · '+ref.body.slice(0,96))+'</blockquote>':''}
      <div class="side-question">${esc(t.question)}</div>
      <div class="side-by">${avatar(who,true)}${name[who]}<small>${fmt(t.created)}</small>${turnButton(t)}</div>
-     <div class="msg-body">${t.reply?rich(t.reply):esc(t.error||turnState(t))}</div><div class="turn-usage">${liveUsage(t)}</div></div>`;
+     <div class="msg-body">${t.reply?window.DeskMarkdown.render(t.reply):esc(t.error||turnState(t))}</div><div class="turn-usage">${liveUsage(t)}</div></div>`;
  }).join('');
  const placeholder=isDemo()?'新建讨论后可以单独提问。':withModels()?'可以直接追问，也可以点群聊消息旁的对话图标引用原文。':'接入两位助手后即可单独提问。';
  setHTML('side-stream',body||`<div class="side-empty">${avatar(who)}<b>单独问 ${name[who]}</b><p>${placeholder}</p>${!withModels()?btn(isDemo()?'new':'configure','',isDemo()?'新建讨论':'接入模型','inline-action'):''}</div>`);
@@ -642,27 +722,33 @@ async function sendSide(checked=false){
  sideRef=null;saveSide();await sync(true);renderSide(true);el.focus();
 }
 
-function recipient(body,fallback=defaultRecipient){
- const words=body.replace(/```[\s\S]*?```|`[^`\n]*`/g,'');
- const named=new Set(Array.from(words.matchAll(/(?:^|[^a-zA-Z0-9_@.])[@＠](all|codex|gpt|gemini)(?![a-zA-Z0-9_])/gi),x=>x[1].toLowerCase()));
+function recipient(body,fallback=defaultTarget(),combo=twin()){
+ const words=body.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g,'').replace(/^[ \t]*>.*$/gm,'');
+ const named=new Set(Array.from(words.matchAll(/(?:^|[^a-zA-Z0-9_@.])[@＠](a|b|all|codex|gpt|gemini)(?![a-zA-Z0-9_])/gi),x=>x[1].toLowerCase()));
+ if(!combo){named.delete('a');named.delete('b')}
  if(!named.size)return fallback;
  if(named.delete('gpt'))named.add('codex');
+ if(combo){
+   if(named.has('all')||named.has(combo)||named.has('a')&&named.has('b'))return 'both';
+   return roles.find(w=>named.has(seat[w]))||fallback;
+ }
  return named.size===1&&!named.has('all')?[...named][0]:'both';
 }
-function routeText(who){
- return who==='both'?'两位助手回复':name[who]+' 回复';
+function routeText(who,combo=twin()){
+ return who==='both'?'两位助手回复':label(who,combo)+' 回复';
 }
-function recipientPicker(id){
- const choices=[['both','默认 @all'],['codex','默认 GPT'],['gemini','默认 Gemini']];
- return '<span class="recipient-picker"><select id="'+id+'" aria-label="默认回复对象" title="所有群聊的默认回复对象，GPT 对应 Codex。手写 @ 只对本条生效。">'+
-   choices.map(([value,label])=>'<option value="'+value+'"'+(value===defaultRecipient?' selected':'')+'>'+label+'</option>').join('')+
+function recipientPicker(id,combo=''){
+ const choices=combo?[['both','默认 @all'],['codex','默认 @a'],['gemini','默认 @b']]:[['both','默认 @all'],['codex','默认 GPT'],['gemini','默认 Gemini']];
+ return '<span class="recipient-picker"><select id="'+id+'" aria-label="默认回复对象" title="'+(combo?'仅本次双助手讨论':'所有普通群聊')+'的默认回复对象。手写 @ 只对本条生效。" >'+
+   choices.map(([value,label])=>'<option value="'+value+'"'+(value===(combo?'both':defaultRecipient)?' selected':'')+'>'+label+'</option>').join('')+
    '</select>'+ic('down')+'</span>';
 }
 async function setRecipient(el){
  const value=el.value;
  try{
-   if(key)await api('recipient',{value});
-   defaultRecipient=value;
+   const r=room(),local=twin(r);
+   if(key)await api('recipient',{value,seat_room:local?r.id:undefined});
+   if(local)r.seat_recipient=value;else defaultRecipient=value;
    if(!rows().length)renderTimeline(false);
  }finally{
    composerSize();
@@ -682,15 +768,16 @@ function suggest(el=$('input')){
  if(!match||el.selectionStart!==el.selectionEnd||el.disabled||el!==document.activeElement)return hideMentions();
  mentionStart=left.length-match[2].length-1;
  const prefix=match[2].toLowerCase();
- mentionList=(prefix.startsWith('gp')?['gpt']:[...roles,'all']).filter(w=>w.startsWith(prefix));
+ const combo=el.id==='first-message'?$('opening-pair').value:twin();
+ mentionList=(combo?['a','b','all']:prefix.startsWith('gp')?['gpt']:[...roles,'all']).filter(w=>w.startsWith(prefix));
  if(!mentionList.length)return hideMentions();
  mentionField=el;
  if(el.id==='first-message')el.parentElement.prepend($('target-menu'));
  mentionIndex=0;
  $('target-menu').innerHTML=mentionList.map(w=>{
-   const role=w==='gpt'?'codex':w;
-   return btn('mention','',(w==='all'?'<span class="avatar small">'+ic('people')+'</span>':avatar(role,true))+
-     '<b>@'+w+'</b><small class="push">'+(w==='all'?'两位助手':name[role])+'</small>','',`data-who="${w}" role="option" id="opt-${w}"`);
+   const role=({gpt:'codex',a:'codex',b:'gemini'})[w]||w;
+   return btn('mention','',(w==='all'?'<span class="avatar small">'+ic('people')+'</span>':avatar(role,true,combo))+
+     '<b>@'+w+'</b><small class="push">'+(w==='all'?'两位助手':label(role,combo))+'</small>','',`data-who="${w}" role="option" id="opt-${w}"`);
  }).join('');
  $('target-menu').hidden=false;highlightMention();
 }
@@ -707,10 +794,23 @@ function insertMention(who){
 function renderComposer(){
  const r=room();if(!r)return;
  $('input').disabled=!!r.paused;
- $('input').placeholder=r.paused?'恢复讨论后可继续发言…':'输入消息，或用 @codex、@gemini、@all 点名';
+ $('input').placeholder=r.paused?'恢复讨论后可继续发言…':twin()?'输入消息，或用 @a、@b、@all 点名':'输入消息，或用 @codex、@gemini、@all 点名';
+ const picker=$('default-recipient');
+ if((picker.dataset.combo||'')!==twin()){
+   const options=document.createElement('div');
+   options.innerHTML=recipientPicker('default-recipient',twin());
+   picker.innerHTML=options.querySelector('select').innerHTML;
+   picker.title=options.querySelector('select').title;
+   picker.dataset.combo=twin();
+ }
  const mode=peerMode(r);
  const status=mode==='off'?'接话已关':mode==='mention'?'仅互相 @':'自动接话';
- const note=btn('peer-settings','arrows',status+(mode!=='off'&&r.peer_count?' '+r.peer_count+'/'+defaults.peer_limit:''),'peer-mode',
+ const limit=peerLimit(r);
+ let count=r.peer_count?' '+r.peer_count+' 次':'';
+ if(limit===0)count+=Object.keys(quotaRules(r)).length?' · 按额度':' · 不限';
+ else if(r.peer_count>limit)count+=' · 已到上限';
+ else if(r.peer_count)count=' '+r.peer_count+'/'+limit;
+ const note=btn('peer-settings','arrows',status+(mode==='off'?'':count),'peer-mode',
    'title="设置助手之间的接话方式。判断用量也会计入统计。"');
  $('footnote').innerHTML=isDemo()?ic('demo')+'仅本机模拟，不会发送给任何模型':withModels()?
    note+'<span>· 群聊双方可见，单独提问请用侧边对话</span>':ic('people')+'原窗口收发 · 接入模型后可自动回复';
@@ -720,9 +820,21 @@ function composerSize(){
  const field=$('input');field.style.height='auto';field.style.height=Math.min(field.scrollHeight,Math.floor(innerHeight*.24),190)+'px';
  $('send').disabled=!field.value.trim()||field.disabled||(!connected&&!isDemo());
  $('char-count').textContent=field.value.length>14000?field.value.length+' / 16000':'';
- $('default-recipient').value=defaultRecipient;
+ $('default-recipient').value=defaultTarget();
  const mentioned=recipient(field.value,null);
- $('route-preview').textContent=!withModels()&&!isDemo()?'原窗口收取':mentioned?'本条由 '+routeText(mentioned):'';
+ const route=mentioned||defaultTarget();
+ const recipients=roles.filter(w=>route==='both'||route===w);
+ const current=w=>turns.find(t=>t.role===w&&!t.question&&active(t));
+ let preview=mentioned?'本条由 '+routeText(mentioned):'';
+ if(field.value.trim()&&recipients.some(current)){
+   preview=recipients.map(w=>{
+     const t=current(w);
+     if(!t)return name[w]+' 回复';
+     if(t.state==='queued')return name[w]+' 一起回复';
+     return engine(w)==='gemini'||t.mentions?.some(m=>m.delivery==='waiting')?name[w]+' 本轮后回复':'向 '+name[w]+' 插话';
+   }).join(' · ');
+ }
+ $('route-preview').textContent=!withModels()&&!isDemo()?'原窗口收取':preview;
 }
 
 
@@ -736,39 +848,25 @@ function intro(){
  if(other&&!room().paused){
    return `<div class="top-banner invite-now">${ic('link')}等待 ${name[other]} 加入。${btn('invite','','邀请 '+name[other]+ic('right'),'inline-action','data-who="'+other+'"')}</div>`;
  }
- return rows().length?'<div class="day"><i></i><span>'+ic('lock')+day(room().created)+' · 仅本次讨论</span><i></i></div>':'';
+ const sources=[];
+ if(twin()!=='gemini'&&(room().codex_memory??defaults.codex_memory))sources.push('Codex');
+ if(twin()!=='codex'&&(room().gemini_memory??defaults.gemini_memory))sources.push('Gemini');
+ const recall=withModels()&&sources.length;
+ const history=twin()!=='gemini'&&withModels()&&(room().codex_history??defaults.codex_history)!=='off';
+ return rows().length?'<div class="day"><i></i><span>'+ic(recall||history?'spark':'lock')+day(room().created)+
+   (recall?' · '+(sources.length===2?'双方':sources[0]+' ')+'记忆已开启':history?'':' · 本次讨论')+(history?' · Codex 历史已开启':'')+'</span><i></i></div>':'';
 }
 function emptyView(){
- if(withModels())return `<div class="empty-state"><div>${avatar('codex')}${ic('arrows')}${avatar('gemini')}</div><h2>两位助手都已加入</h2><p>直接提问由 ${routeText(defaultRecipient)}，也可以输入 @ 点名。<br>想单独聊，可以在侧边对话里追问。</p><div>${roles.map(w=>btn('prefill','',avatar(w,true)+'@'+w,'btn outline','data-who="'+w+'"')).join('')}</div></div>`;
+ if(withModels())return `<div class="empty-state"><div>${avatar('codex')}${ic('arrows')}${avatar('gemini')}</div><h2>两位助手都已加入</h2><p>直接提问由 ${routeText(defaultTarget())}，也可以输入 @ 点名。<br>想单独聊，可以在侧边对话里追问。</p><div>${roles.map(w=>btn('prefill','',avatar(w,true)+'@'+handle(w),'btn outline','data-who="'+w+'"')).join('')}</div></div>`;
  return `<div class="empty-state"><div>${avatar('codex')}${ic('arrows')}${avatar('gemini')}</div><h2>从一个问题开始</h2><p>在下方写下想讨论的问题，再把邀请发到两个原对话。只有本次讨论里已发布的消息会被双方取到。</p><div>${roles.map(w=>btn('invite','link',member(w)?'提醒 '+name[w]:'邀请 '+name[w],'btn outline','data-who="'+w+'"')).join('')}</div></div>`;
 }
-function rich(text,q=''){
- if(q){
-   const rx=new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi');
-   const matches=text.match(rx)||[];
-   return text.split(rx).map(esc).reduce((out,part,i)=>i===0?part:out+'<mark>'+esc(matches[i-1])+'</mark>'+part,'');
- }
- // Escape all text, including Markdown labels. External pages open only on a user's click.
- let html='',at=0;
- const markup=/```(?:[A-Za-z0-9_+.-]*\n)?([\s\S]*?)```|\*\*([^*\n]{1,500})\*\*|`([^`\n]{1,500})`|\[([^\]\n]{1,250})\]\((https?:\/\/[^\s<>")]+)\)|(https?:\/\/[^\s<>"'，。；！？、）】)\]]+)/g;
- for(const m of text.matchAll(markup)){
-   html+=esc(text.slice(at,m.index));at=m.index+m[0].length;
-   if(m[1]!=null){html+='<pre>'+esc(m[1])+'</pre>';continue}
-   if(m[2]||m[3]){html+=m[2]?'<b>'+esc(m[2])+'</b>':'<code>'+esc(m[3])+'</code>';continue}
-   try{
-     const url=new URL(m[5]||m[6]);
-     if(!['https:','http:'].includes(url.protocol)||url.username||url.password)throw Error();
-     const label=m[4]?m[4]+' ↗ '+url.hostname:url.href;
-     html+=`<a href="${esc(url.href)}" title="${esc(url.href)}" rel="noreferrer noopener">${esc(label)}</a>`;
-   }catch{html+=esc(m[0])}
- }
- return html+esc(text.slice(at));
-
-}
-
+const rich=window.DeskMarkdown.inline;
 
 function receipt(m){
- if(withModels())return m.status==='sent'&&m.edited?'<span class="receipt">你已修改</span>':'';
+ if(withModels()){
+   const marks=[...(m.edited?['你已修改']:[]),...(m.interjections||[])];
+   return m.status==='sent'&&marks.length?'<span class="receipt mention-receipt">'+esc(marks.join(' · '))+'</span>':'';
+ }
  if(isDemo()||m.status!=='sent')return '';
  const others=roles.filter(r=>r!==m.sender);
  const have=others.filter(r=>(member(r)?.seen||0)>=m.seq);
@@ -777,7 +875,7 @@ function receipt(m){
 }
 function messageView(m){
  const mine=m.sender==='me',draft=m.status==='pending',blocked=m.status==='blocked';
- const text=`<div class="msg-body" dir="auto">${rich(m.body,$('query').value.trim())}</div>`;
+ const text=`<div class="msg-body" dir="auto">${window.DeskMarkdown.render(m.body)}</div>`;
  let content=text+receipt(m);
  if(!withModels()&&!draft&&!blocked&&m.id===rows()[rows().length-1]?.id&&!room().paused){
    if(!isDemo()){
@@ -800,10 +898,10 @@ function messageView(m){
  if(blocked)content=`<details ${$('query').value?'open':''}><summary>已拦下，仅你可回看草稿</summary>${text}</details>`;
  return `<article data-mid="${m.id}" class="msg ${mine?'mine':''} ${blocked?'blocked':''}">${avatar(m.sender)}<div class="msg-col">
   <div class="meta">${mine?'':'<b>'+name[m.sender]+'</b>'+ic('right')+'<em>'+name[m.target]+'</em>'}
-   ${mine?'<em>你</em>':''}
+   ${mine?'<em>你</em>':''}${workshop.badge(m)}
    <time title="${day(m.created)} ${fmt(m.created,true)}">${fmt(m.created)}</time>
    ${withModels()&&!draft&&!blocked?btn('quote','bubble','','icon-btn copy',`title="引用到侧边对话" aria-label="引用到侧边对话" data-id="${m.id}"`):''}
-   ${btn('copy','copy','','icon-btn copy',`title="复制原文" aria-label="复制原文" data-id="${m.id}"`)}
+   ${workshop.tools(m)}${btn('copy','copy','','icon-btn copy',`title="复制原文" aria-label="复制原文" data-id="${m.id}"`)}
   </div>${content}</div></article>`;
 }
 function renderTimeline(stick){
@@ -816,7 +914,13 @@ function renderTimeline(stick){
    const separator=i&&new Date(arr[i-1].created).toDateString()!==new Date(m.created).toDateString();
    return (separator?'<div class="day"><i></i>'+day(m.created)+'<i></i></div>':'')+messageView(m);
  }).join('');
- setHTML('timeline',arr.length?html:emptyView());
+ const timeline=$('timeline'),query=$('query').value.trim();
+ const changed=setHTML('timeline',arr.length?html:emptyView());
+ if(changed)workshop.references(timeline);
+ if(changed||timeline._query!==query){
+   window.DeskMarkdown.highlight(timeline,query);
+   timeline._query=query;
+ }
  qa('.blocked details').forEach(el=>{if(oldExpanded.has(el.closest('article').dataset.mid))el.open=true});
  if(!$('search').hidden)updateHits(0,false);
  if(stick)bottom();else st.scrollTop=pos;
@@ -867,6 +971,7 @@ async function download(){
  toast('已导出 '+all.length+' 条公开消息');
 }
 function dialog({title,icon='bubble',content='',ok='知道了',cancel='',run=null,wide=false,danger=false}){
+ hideHint();
  modalTask=run;
  modal.className=wide?'wide':'';
  $('modal-body').innerHTML=`<div class="dialog-top"><span class="modal-icon">${ic(icon)}</span><h2 id="dialog-title">${esc(title)}</h2>${btn('cancel','x','','icon-btn push','aria-label="关闭"')}</div>
@@ -880,24 +985,88 @@ function dialogError(msg){
  const area=$('modal-error');
  if(area){area.hidden=false;area.textContent=msg}
 }
+const settingHelp={
+ pure:['纯净模式','开启后，群聊、助手接话和侧边私聊都使用精简提示词。同桌不再要求首行摘要、固定回复格式或 16,000 字上限。工具权限和发言确认仍然有效。'],
+ limit:['停止条件','每次群聊提问后，双方接话次数合计，不含最初受邀的回答。可同时设置次数和账号剩余额度，任一触发即停止。每次调用都会消耗额度，其他窗口的使用也会影响余额。永不自动停止仍允许助手自然结束或你手动停止。'],
+ peer:['助手接话','自动判断时，另一位助手读完新回复后决定要不要发言，保持沉默也会使用额度。选「仅互相 @」时，需要明确点名才会唤醒对方。'],
+ commands:['执行命令','助手可以在自己的工作目录里运行命令、读写存档。客户端会自动审核，需要人工批准的命令不会执行。'],
+ memory:['持久会话','每位助手各有一条群聊主会话，直接提问和自动接话都延续上次进度。侧边私聊另存。暂停或重启后仍保留工作文件。'],
+ recall:['Codex 跨会话记忆','开启后，Codex 在群聊和私聊中会载入 Codex App 记忆摘要，按需查阅本机记忆文档。Gemini 不会收到这份记忆库。切换后下一轮生效。'],
+ geminiRecall:['Gemini 跨会话记忆','开启后，Gemini 在群聊和私聊中可以参考本机 Antigravity 桌面端的知识摘要和相关条目。知识库为空时正常回答。Codex 不会收到这份记忆库。切换后下一轮生效。'],
+ history:['Codex 项目历史','只允许 Codex 查询本机 Codex App 的项目和问答。可直接说“看一下某项目里的上次讨论”。查到的内容会发送给 OpenAI，Gemini 只能看到群里已发布的回复。全部项目也包含以后新建的本机项目。'],
+ scope:['免确认范围','按轮时，@all 的两条答复算一轮，后续接话仍需确认。按条时，自动接话也计入条数。暂停后恢复逐条确认。']
+};
+function help(key){
+ const [label]=settingHelp[key];
+ return `<button type="button" data-help="${key}" class="setting-help" aria-label="${label}说明">?</button>`;
+}
+function settingLabel(id,label,key){
+ return `<span class="setting-label"><label for="${id}">${label}</label>${key?help(key):''}</span>`;
+}
+const hint=document.createElement('div');
+hint.id='setting-tooltip';hint.setAttribute('role','tooltip');hint.hidden=true;
+let hintAnchor=null;
+function hideHint(){
+ hintAnchor?.removeAttribute('aria-describedby');
+ hintAnchor=null;hint.hidden=true;hint.remove();
+}
+function showHint(anchor){
+ if(!anchor?.isConnected||!settingHelp[anchor.dataset.help])return;
+ hideHint();
+ const [title,body]=settingHelp[anchor.dataset.help];
+ hint.innerHTML='<b>'+esc(title)+'</b>'+esc(body);
+ hintAnchor=anchor;
+ (anchor.closest('dialog')||document.body).appendChild(hint);
+ hint.hidden=false;
+ anchor.setAttribute('aria-describedby',hint.id);
+ const r=anchor.getBoundingClientRect(),gap=9;
+ const w=hint.offsetWidth,h=hint.offsetHeight;
+ const above=r.top-h-gap,below=r.bottom+gap;
+ const top=above>=gap?above:below+h<=innerHeight-gap?below:Math.max(gap,innerHeight-h-gap);
+ const left=Math.max(gap,Math.min(r.left+r.width/2-w/2,innerWidth-gap-w));
+ hint.style.left=Math.round(left)+'px';
+ hint.style.top=Math.round(top)+'px';
+}
+document.addEventListener('pointerover',e=>{
+ const b=e.target.closest('[data-help]');
+ if(b&&e.pointerType!=='touch')showHint(b);
+});
+document.addEventListener('pointerout',e=>{
+ if(e.target===hintAnchor&&e.pointerType!=='touch')hideHint();
+});
+document.addEventListener('focusin',e=>{if(e.target.matches('[data-help]'))showHint(e.target);else hideHint()});
+document.addEventListener('focusout',e=>{if(e.target===hintAnchor)hideHint()});
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-help]');
+ if(b){e.stopPropagation();e.preventDefault();showHint(b)}else hideHint();
+},true);
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&hintAnchor){e.stopPropagation();e.preventDefault();hideHint()}
+},true);
+document.addEventListener('scroll',e=>{if(hintAnchor&&e.target.contains?.(hintAnchor))hideHint()},true);
+window.addEventListener('resize',hideHint);
+modal.addEventListener('close',hideHint);
+function modelHead(){
+ return `<div class="model-head"><span>参与者</span><span>模型</span><span>推理强度</span></div>`;
+}
 function field(id,label,placeholder='',value='',long=false){
  const props=`id="${id}" spellcheck="false" autocomplete="off" placeholder="${esc(placeholder)}"`;
  return `<div class="field"><label for="${id}">${label}</label>${long?`<textarea ${props} maxlength="16000" rows="4">${esc(value)}</textarea>`:`<input ${props} maxlength="56" value="${esc(value)}">`}</div>`;
 }
-function modelChoice(who,current){
- const models=catalog[who]||[];
+function modelChoice(who,current,combo=''){
+ const source=combo||who,models=catalog[source]||[],title=label(who,combo);
  const model=models.find(m=>m.model===current?.model)||models[0];
  if(!model)throw Error('模型列表尚未就绪，请稍后重试。');
- return `<div class="model-row"><b>${avatar(who,true)}${name[who]}</b>
-   <select id="model-${who}" aria-label="${name[who]} 型号">${models.map(m=>`<option value="${esc(m.model)}" ${m===model?'selected':''}>${esc(m.name)}</option>`).join('')}</select>
-   <select id="effort-${who}" aria-label="${name[who]} 推理强度">${effortOptions(model,current?.effort)}</select></div>`;
+ return `<div class="model-row"><b>${avatar(who,true,combo)}${title}</b>
+   <select id="model-${who}" data-provider="${source}" aria-label="${title} 型号">${models.map(m=>`<option value="${esc(m.model)}" ${m===model?'selected':''}>${esc(m.name)}</option>`).join('')}</select>
+   <select id="effort-${who}" aria-label="${title} 推理强度">${effortOptions(model,current?.effort)}</select></div>`;
 }
 function effortOptions(model,chosen){
  if(!model.levels.includes(chosen))chosen=model.default;
  return model.levels.map(e=>`<option value="${esc(e)}" ${e===chosen?'selected':''}>${esc(level(e))} · ${esc(e)}</option>`).join('');
 }
 function readModels(){
- return Object.fromEntries(roles.map(w=>[w,{model:$('model-'+w).value,effort:$('effort-'+w).value}]));
+ return Object.fromEntries(roles.map(w=>[w,{provider:$('model-'+w).dataset.provider,model:$('model-'+w).value,effort:$('effort-'+w).value}]));
 }
 function menuOptions(options,value){
  return options.map(([v,l])=>`<option value="${v}"${v===value?' selected':''}>${esc(l)}</option>`).join('');
@@ -905,79 +1074,447 @@ function menuOptions(options,value){
 function permissionSelect(option,global,r){
  const label=option==='search'?'联网搜索':'执行命令',icon=option==='search'?'web':'terminal';
  const opts=[['yes',option==='search'?'开启':'帮我批准'],['no','关闭']];
- const v=global?defaults[option]:r[option];
+ const v=global?defaults[option]:r[option],id=(global?'base-':'local-')+option;
  if(!global)opts.unshift(['inherit','跟随全局 · '+(defaults[option]?'开':'关')]);
- return `<label class="pref-row"><span>${ic(icon)}${label}</span><select id="${global?'base':'local'}-${option}" ${global?'':'data-permission="'+option+'"'}>${menuOptions(opts,v==null?'inherit':v?'yes':'no')}</select></label>`;
+ return `<div class="pref-row">${settingLabel(id,ic(icon)+label,option==='commands'?'commands':null)}<select id="${id}" ${global?'':'data-permission="'+option+'"'}>${menuOptions(opts,v==null?'inherit':v?'yes':'no')}</select></div>`;
 }
 function peerSelect(id,value,inherit){
  const choices=Object.entries(peerLabels);
  if(inherit)choices.unshift(['inherit','跟随全局 · '+peerLabels[defaults.peer_mode]]);
- return `<label class="pref-row"><span>${ic('arrows')}助手接话</span><select id="${id}">${menuOptions(choices,value??'inherit')}</select></label>`;
+ return `<div class="pref-row">${settingLabel(id,ic('arrows')+'助手接话','peer')}<select id="${id}">${menuOptions(choices,value??'inherit')}</select></div>`;
 }
-function peerHelp(){
- return `互相 @ 时直接回应，没点名时由对方判断是否需要发言。判断也会用额度。每次提问最多接话 ${defaults.peer_limit} 次，可继续或停止。接话只参考公开消息，不会自行调用工具。`;
+const quotaChoices=[
+ ['codex:10080','Codex · 每周'],['gemini:300','Gemini · 5 小时'],['gemini:10080','Gemini · 每周'],
+ ['codex:300','Codex · 5 小时'],['gemini:1440','Gemini · 每日'],
+ ['codex:any','Codex · 任一窗口'],['gemini:any','Gemini · 任一窗口'],['codex:1440','Codex · 每日']
+];
+const quotaRules=(v,pair=twin(v))=>{
+ const rules=v?.quota_stops??defaults.quota_stops??{};
+ return pair?Object.fromEntries(Object.entries(rules).filter(([k])=>k.startsWith(pair+':'))):rules;
+};
+const stopProvider=prefix=>prefix==='room'?twin():prefix==='opening'?$('opening-pair').value:'';
+function stopPick(v){
+ if(v.peer_limit==null&&v.quota_stops==null)return 'inherit';
+ if(Object.keys(quotaRules(v)).length||![12,0].includes(v.peer_limit))return 'custom';
+ return String(v.peer_limit);
+}
+function stopLabel(v,pair=twin(v)){
+ const n=Object.keys(quotaRules(v,pair)).length,limit=peerLimit(v);
+ return n?(limit?limit+' 次或额度':'按额度'):limitLabel(limit);
+}
+function stopRow(key,amount){
+ return `<div class="threshold">
+   <select aria-label="额度窗口">${menuOptions(quotaChoices,key)}</select>
+   <span>≤</span><label class="stop-amount"><input type="number" min="0" max="100" step="0.01" required aria-label="剩余额度百分比" value="${esc(amount)}">%</label>
+   <button type="button" class="icon-btn" data-remove-stop aria-label="移除额度条件">${ic('x')}</button>
+ </div>`;
+}
+function stopEditor(prefix,values){
+ return `<div class="stop-editor" id="${prefix}-editor" hidden>
+  <div class="stop-count"><label for="${prefix}-rounds">接话次数</label>
+   <label class="stop-amount"><input id="${prefix}-rounds" type="number" step="1" min="1" max="99999" placeholder="不限" value="${peerLimit(values)||''}">次</label></div>
+  <div class="stop-count">剩余额度<button type="button" class="inline-action" data-add-stop>${ic('plus')}添加条件</button></div>
+  <div class="thresholds">${Object.entries(quotaRules(values)).map(([k,v])=>stopRow(k,v)).join('')}</div>
+  <p class="muted">两位助手的接话次数合计，留空不限。满足任一条件就停。请按「统计」中可见的额度选择，读取失败也会停止。</p>
+ </div>`;
+}
+function bindStops(prefix,onChange){
+ const box=$(prefix+'-editor'),rows=qs('.thresholds',box),add=qs('[data-add-stop]',box);
+ function refresh(){
+   const pair=stopProvider(prefix);
+   for(const row of rows.children){
+     const menu=qs('select',row);
+     row.hidden=!!pair&&!menu.value.startsWith(pair+':');
+     for(const opt of menu.options)opt.disabled=!!pair&&!opt.value.startsWith(pair+':');
+   }
+   const visible=qa('.threshold:not([hidden])',rows).length;
+   add.disabled=visible>=quotaChoices.filter(([k])=>!pair||k.startsWith(pair+':')).length;
+   $('modal-error').hidden=true;
+   onChange();
+ }
+ box.addEventListener('click',e=>{
+   const remove=e.target.closest('[data-remove-stop]');
+   if(remove)remove.closest('.threshold').remove();
+   else if(add.contains(e.target)){
+     const used=qa('select',rows).map(el=>el.value);
+     const pair=stopProvider(prefix);
+     const next=quotaChoices.find(([k])=>!used.includes(k)&&(!pair||k.startsWith(pair+':')));
+     if(!next)return;
+     rows.insertAdjacentHTML('beforeend',stopRow(next[0],20));
+     qs('select',rows.lastElementChild).focus();
+   }else return;
+   refresh();
+ });
+ box.addEventListener('input',refresh);
+ box.addEventListener('change',refresh);
+ if(prefix==='opening')listen('opening-pair','change',refresh);
+ refresh();
+}
+function readStops(prefix,mode){
+ if(mode==='inherit')return {peer_limit:null,quota_stops:null};
+ if(mode!=='custom')return {peer_limit:Number(mode),quota_stops:{}};
+ const count=$(prefix+'-rounds'),rules={};
+ if(!count.checkValidity())throw Error('接话次数填 1 至 99,999 的整数，留空不限。');
+ for(const row of qa('.threshold:not([hidden])',$(prefix+'-editor'))){
+   const key=qs('select',row).value,input=qs('input',row);
+   if(!input.checkValidity())throw Error('剩余额度请输入 0 至 100 的百分比，最多两位小数。');
+   if(key in rules)throw Error('同一个额度窗口只需设置一次。');
+   rules[key]=Number(input.value);
+ }
+ if(!count.value&&!Object.keys(rules).length)throw Error('请添加条件，或直接选择「永不自动停止」。');
+ return {peer_limit:Number(count.value),quota_stops:rules};
+}
+function dialogueSelects(prefix,values={}){
+ const inherit=prefix!=='base';
+ const pure=[['yes','开启'],['no','关闭']],limit=[['12','接话 12 次'],['custom','自定义条件'],['0','永不自动停止']];
+ if(inherit){
+   pure.unshift(['inherit','跟随全局 · '+(defaults.pure_mode?'开':'关')]);
+   limit.unshift(['inherit','跟随全局 · '+stopLabel(defaults,twin(values))]);
+ }
+ function row(key,icon,title,options,value){
+   const id=prefix+'-'+key;
+   return '<div class="pref-row">'+settingLabel(id,ic(icon)+title,key)+'<select id="'+id+'">'+menuOptions(options,value)+'</select></div>';
+ }
+ return row('pure','bubble','纯净模式',pure,values.pure_mode==null?'inherit':values.pure_mode?'yes':'no')+
+   peerSelect(prefix+'-peer',values.peer_mode,inherit)+
+   row('limit','hour','停止条件',limit,stopPick(values))+
+   (prefix!=='local'?stopEditor(prefix,values):stopPick(values)==='custom'?
+     btn('edit-stops','edit','调整停止条件','inline-action'):'');
+}
+function readDialogue(prefix){
+ const read=key=>$(prefix+'-'+key).value;
+ const mode=read('peer'),pure=read('pure');
+ return {peer_mode:mode==='inherit'?null:mode,pure_mode:pure==='inherit'?null:pure==='yes',
+         ...readStops(prefix,read('limit'))};
+}
+function watchDialogue(prefix){
+ const refresh=()=>{
+   $('modal-error').hidden=true;
+   $(prefix+'-editor').hidden=$(prefix+'-limit').value!=='custom';
+   const note=$(prefix+'-dialogue-note'),pair=stopProvider(prefix);
+   if(prefix==='opening')$('opening-limit').options[0].textContent='跟随全局 · '+stopLabel(defaults,pair);
+   try{
+     const options=readDialogue(prefix);
+     note.textContent=peerHelp(peerLimit(options),options.peer_mode??defaults.peer_mode,quotaRules(options,pair));
+   }catch(e){note.textContent=e.message}
+ };
+ for(const key of ['peer','limit'])listen(prefix+'-'+key,'change',refresh);
+ bindStops(prefix,refresh);
+}
+function editStops(){
+ const rid=selected,r=room();
+ dialog({title:'本次讨论的停止条件',icon:'hour',content:stopEditor('room',r),ok:'保存条件',cancel:'取消',run:async()=>{
+   const value=readStops('room','custom');
+   await api('stops',{room:rid,value});await sync(true);toast('已更新本次讨论的停止条件');
+ }});
+ $('room-editor').hidden=false;bindStops('room',()=>{});$('room-rounds').focus();
+}
+function recallId(prefix,who){
+ return prefix+(who==='codex'?'-memory':'-gemini-memory');
+}
+function recallSelect(prefix,values={}){
+ return roles.filter(w=>prefix!=='local'||engine(w)===w).map(who=>{
+   const key=who+'_memory',value=values[key],id=recallId(prefix,who);
+   const choices=[['no','关闭'],['yes','开启']];
+   if(prefix!=='base')choices.unshift(['inherit','跟随全局 · '+(defaults[key]?'开':'关')]);
+   const label=settingLabel(id,ic(who==='codex'?'terminal':'spark')+baseName[who]+' 记忆',who==='codex'?'recall':'geminiRecall');
+   return '<div class="pref-row">'+label+'<select id="'+id+'">'+menuOptions(choices,value==null?'inherit':value?'yes':'no')+'</select></div>';
+ }).join('');
+}
+function recallValue(prefix,who='codex'){
+ const value=$(recallId(prefix,who)).value;
+ return value==='inherit'?null:value==='yes';
+}
+function historyLabel(value){
+ return Array.isArray(value)?value.length+' 个项目':value==='all'?'全部项目':'关闭';
+}
+function historySelect(prefix,value){
+ const id=prefix+'-history',mode=Array.isArray(value)?'selected':value??'inherit';
+ const options=[['off','关闭'],['selected','指定项目…'],['all','全部本机项目']];
+ if(prefix!=='base')options.unshift(['inherit','跟随全局 · '+historyLabel(defaults.codex_history)]);
+ const row=`<div class="pref-row">${settingLabel(id,ic('search')+'Codex 历史','history')}
+   <select id="${id}">${menuOptions(options,mode)}</select></div>`;
+ if(prefix==='local')return row+(Array.isArray(value)?
+   btn('edit-history','','已选 '+historyLabel(value)+' · 调整','inline-action'):'');
+ return row+`<div class="history-picker" id="${prefix}-projects" hidden></div>`;
+}
+const historyRequired='请至少选择一个 Codex 项目，或关闭项目历史。';
+function bindHistory(prefix,value){
+ const control=$(prefix+'-history'),box=$(prefix+'-projects');
+ const selectedIds=new Set(Array.isArray(value)?value:[]);
+ box.selection=selectedIds;
+ function clearError(){
+   const alert=$('modal-error');
+   if(alert?.textContent===historyRequired&&(control.value!=='selected'||selectedIds.size)){
+     alert.hidden=true;
+     alert.textContent='';
+   }
+ }
+ async function refresh(){
+   clearError();
+   box.hidden=control.value!=='selected';
+   if(box.hidden||box.loaded)return;
+   box.loaded=true;
+   box.textContent='正在读取本机项目…';
+   try{
+     const {projects}=await api('codex_projects');
+     if(!box.isConnected)return;
+     const names=new Map();
+     for(const p of projects)names.set(p.name,(names.get(p.name)||0)+1);
+     const rows=projects.concat([...selectedIds].filter(id=>!projects.some(p=>p.id===id))
+       .map(id=>({id,name:'已不可用 · '+id.slice(-8)})));
+     if(!rows.length){box.textContent='本机 Codex App 暂无项目。';return}
+     box.innerHTML=`<div class="history-filter">${ic('search')}<input type="search" placeholder="搜索项目" aria-label="搜索 Codex 项目" autocomplete="off"><small aria-live="polite"></small></div>
+       <div class="history-options" role="group" aria-label="允许查阅的项目">${rows.map(p=>
+         `<label><input type="checkbox" value="${esc(p.id)}" ${selectedIds.has(p.id)?'checked':''}>
+           <span>${esc(p.name)}${names.get(p.name)>1?' · '+esc(p.id.slice(-8)):''}</span></label>`).join('')}
+       <div class="history-empty" hidden>没有匹配的项目</div></div>`;
+     const search=qs('input[type=search]',box);
+     const count=()=>{qs('small',box).textContent='已选 '+selectedIds.size};
+     count();
+     box.addEventListener('change',e=>{
+       if(e.target.type!=='checkbox')return;
+       if(e.target.checked)selectedIds.add(e.target.value);else selectedIds.delete(e.target.value);
+       clearError();
+       count();
+     });
+     search.oninput=()=>{
+       const key=search.value.trim().toLowerCase();
+       for(const el of qa('label',box))el.hidden=!el.textContent.toLowerCase().includes(key);
+       qs('.history-empty',box).hidden=!!qs('label:not([hidden])',box);
+     };
+     search.onkeydown=e=>{
+       if(e.key==='Enter'){e.preventDefault();e.stopPropagation();qs('label:not([hidden]) input',box)?.focus()}
+     };
+   }catch(e){
+     box.loaded=false;
+     box.textContent=e.message+' ';
+     const retry=document.createElement('button');
+     retry.type='button';retry.textContent='重试';retry.className='inline-action';retry.onclick=refresh;
+     box.append(retry);
+   }
+ }
+ control.onchange=refresh;
+ refresh();
+}
+function readHistory(prefix){
+ const mode=$(prefix+'-history').value;
+ if(mode!=='selected')return mode==='inherit'?null:mode;
+ const values=[...$(prefix+'-projects').selection];
+ if(!values.length)throw Error(historyRequired);
+ return values;
+}
+function editHistory(){
+ const rid=selected,scope=room().codex_history??defaults.codex_history;
+ const initial=Array.isArray(scope)?scope:[];
+ dialog({title:'本次讨论的项目历史',icon:'search',ok:'保存范围',cancel:'取消',
+   content:historySelect('room',initial)+'<p class="muted">仅 Codex 能按需查阅这些项目的问答。查到的内容会发给 OpenAI，群里发布的回复双方可见。</p>',
+   run:async()=>{
+     await api('codex_history',{room:rid,value:readHistory('room')});
+     await sync(true);toast('已更新本次讨论的 Codex 历史范围');
+   }});
+ bindHistory('room',initial);
+}
+function peerHelp(limit=peerLimit(room()),mode=peerMode(room()),rules=quotaRules(room())){
+ if(mode==='off')return '接话已关闭。你仍可直接 @ 助手提问。';
+ const conditions=Object.entries(rules).map(([key,n])=>quotaChoices.find(([k])=>k===key)[1]+' ≤ '+n+'%');
+ if(conditions.length){
+   if(limit)conditions.unshift('接话 '+limit+' 次');
+   return conditions.join('，或 ')+' 时停止。每次接话前检查账号余额。';
+ }
+ const note=mode==='auto'?'判断后未发言也会使用额度。':'只有助手互相 @ 时才会接话。';
+ return limit===0?'不限次数，可随时暂停讨论。'+(mode==='auto'?'每轮判断都会消耗额度，即使没有发言。':'每次互相 @ 接话都会消耗额度。'):
+   note+'每次提问后双方合计最多接话 '+limit+' 次，之后可以手动继续。';
 }
 function currentSettings(r){
  const demo=isDemo();
  setHTML('room-settings',demo?'<h3>演示对话</h3>':
    `<h3>本次讨论${btn('rename','edit','改名','inline-action push')}</h3><div class="room-name">${esc(r.title)}</div>`);
- setHTML('capabilities',demo?'':`${r.profiles?peerSelect('local-peer',r.peer_mode,true)+'<p class="muted">'+peerHelp()+'</p>':''}
+ setHTML('capabilities',demo?'':`
+   ${r.profiles?`<h3>会话与接话</h3>
+   <div class="setting-group"><div class="pref-row"><span class="setting-label">${ic('hour')}持久会话${help('memory')}</span><small>${ic('check')}已开启</small></div>
+   ${recallSelect('local',r)}${twin()==='gemini'?'':historySelect('local',r.codex_history)}
+   </div><div class="setting-group">${dialogueSelects('local',r)}
+   <p class="muted" id="local-dialogue-note">${peerHelp()}</p></div>`:''}
    <h3>本次讨论权限</h3>
-   ${permissionSelect('search',false,r)}${permissionSelect('commands',false,r)}
-   <p class="muted">适用于你直接发起的群聊和侧边提问，下一轮生效。命令按客户端审批规则执行。</p>`);
+   <div class="setting-group">${permissionSelect('search',false,r)}${permissionSelect('commands',false,r)}
+   <p class="muted">直接提问和自动接话共用这些权限，下一轮生效。</p></div>`);
  $('capabilities').hidden=demo;
+}
+function loginStatus(state){
+ if(state==='ready')return '<small class="signed-in">'+ic('check')+' 已登录</small>';
+ if(state==='missing')return '<small>未找到 Codex CLI</small>';
+ if(state==='demo')return '<small>演示</small>';
+ if(state==='pending')return '<small>等待浏览器确认…</small>';
+ return btn('login-codex','plug','登录 Codex','inline-action');
+}
+async function watchLogin(start=false){
+ const row=$('login-status');
+ if(!row||!modal.open)return;
+ const {login}=await api('codex_login',{start});
+ if($('login-status')!==row)return;
+ row.innerHTML=loginStatus(login);
+ if(login==='pending')setTimeout(()=>watchLogin().catch(e=>dialogError(e.message)),1800);
+ else if(login==='ready')await sync(true,'',true);
 }
 function bindModels(){
  for(const w of roles)listen('model-'+w,'change',()=>{
-   const model=catalog[w].find(m=>m.model===$('model-'+w).value);
+   const model=catalog[$('model-'+w).dataset.provider].find(m=>m.model===$('model-'+w).value);
    $('effort-'+w).innerHTML=effortOptions(model,$('effort-'+w).value);
  });
+}
+function bindPreferences(){
+ const search=$('pref-search'),buttons=qa('[data-category]',modal),pages=qa('[data-page]',modal);
+ function show(id){
+   hideHint();
+   for(const b of buttons)b.setAttribute('aria-current',String(b.dataset.category===id));
+   for(const page of pages)page.hidden=page.dataset.page!==id;
+   $('pref-empty').hidden=!!id;
+   $('pref-pages').scrollTop=0;
+ }
+ function filter(){
+   const q=search.value.toLowerCase().trim();
+   buttons.forEach((b,i)=>{
+     const page=pages[i];
+     b.hidden=!([page.textContent,page.dataset.keywords].join(' ').toLowerCase().includes(q));
+   });
+   for(const g of qa('.nav-group',modal))g.hidden=!qs('button:not([hidden])',g);
+   const visible=buttons.filter(b=>!b.hidden);
+   show((visible.find(b=>b.getAttribute('aria-current')==='true')||visible[0])?.dataset.category);
+ }
+ for(const b of buttons)b.addEventListener('click',()=>show(b.dataset.category));
+ search.addEventListener('input',filter);
+ search.addEventListener('keydown',e=>{
+   if(e.key==='Enter'){
+     e.stopPropagation();e.preventDefault();
+     buttons.find(b=>b.getAttribute('aria-current')==='true')?.focus();
+   }else if(e.key==='Escape'&&search.value){
+     e.stopPropagation();e.preventDefault();search.value='';filter();
+   }
+ });
+ $('pref-pages').addEventListener('scroll',hideHint);
+ filter();
+ return id=>{search.value='';filter();show(id)};
 }
 async function preferences(){
  const config=defaults.profiles;
  const rule=future===-1?'always':future?'next':'ask';
  const proxy=await api('sync',{network:true});
+ const categories=[
+  ['dialogue','bubble','发言与接话','直发 确认 轮数 上限 额度 停止 永不 限制 摘要 格式','设置助手如何发言、何时接话，以及在什么情况下停止。',`
+    <h3>新讨论默认值</h3>
+    <div class="pref-card">
+     <div class="pref-row">${settingLabel('base-rule',ic('people')+'助手发言')}<select id="base-rule">
+       ${menuOptions([['ask','逐条确认'],['next','接下来的 N 个讨论直发'],['always','以后都直发']],rule)}</select></div>
+     <div class="pref-row" id="base-count-row">${settingLabel('base-count','讨论数量')}<input id="base-count" type="number" min="1" max="99999" step="1" required value="${Math.max(future,1)}"></div>
+     <p class="muted" id="rule-note"></p>
+    </div>
+    <h3>对话方式</h3>
+    <div class="pref-card">${dialogueSelects('base',defaults)}
+     <p class="muted" id="base-dialogue-note"></p>
+    </div>
+    ${rooms.some(r=>r.policy==='inherited')||future?btn('defaults','reset','恢复所有继承直发规则的讨论为逐条确认','inline-action reset-rules'):''}`],
+  ['models','people','模型与对象','GPT 默认 收件人 提问 答复','选择新讨论中的两位助手，以及群聊消息默认发给谁。',`
+    <h3>新讨论的助手</h3><div class="pref-card">${modelHead()}${roles.map(w=>modelChoice(w,config?.[w])).join('')}</div>
+    <h3>群聊消息</h3><div class="pref-card">
+    <div class="pref-row">${settingLabel('base-recipient',ic('bubble')+'默认回复对象')}${recipientPicker('base-recipient')}</div>
+    <p class="muted">适用于所有讨论。手动输入 @ 只改变当前消息的接收人。</p></div>`],
+  ['memory','spark','记忆与历史','跨会话记忆 对话 查询 检索 项目 antigravity 知识库 隐私','分别管理两位助手可参考的背景资料。',`
+    <h3>记忆来源</h3><div class="pref-card">${recallSelect('base',defaults)}
+    <p class="muted">Codex 可参考日常 App 的记忆，Gemini 可参考 Antigravity 的知识库。双方的记忆来源相互独立。</p></div>
+    <h3>项目历史</h3><div class="pref-card">${historySelect('base',defaults.codex_history)}
+    <p class="muted">仅 Codex 可按需查阅本机 Codex App 的问答。内容会发给 OpenAI，群聊里发布的回答双方可见。</p></div>
+    <h3>讨论记录</h3><div class="pref-card"><div class="pref-row"><span class="setting-label">${ic('hour')}持久会话 ${help('memory')}</span><small>已开启</small></div>
+    <p class="muted">每位助手延续自己的群聊会话，侧边私聊单独保存。</p></div>`],
+  ['tools','shield','工具权限','网络 浏览 访问 命令 批准 审批 权限','这些权限适用于直接提问、助手接话和侧边对话。',`
+    <h3>默认权限</h3><div class="pref-card">${permissionSelect('search',true)}${permissionSelect('commands',true)}
+    <p class="muted">可在每个讨论右侧的「设置」中单独调整。更改在下一轮生效。</p></div>`],
+  ['appearance','brightness','外观','颜色 明暗 配色 深色 浅色 主题','选择同桌的显示方式。',`
+    <h3>主题</h3><div class="theme-grid">${[['system','跟随系统'],['light','浅色'],['dark','深色']].map(([v,t])=>
+     `<label><input type="radio" name="base-theme" value="${v}" ${defaults.theme===v?'checked':''}>
+       <span class="theme-image preview-${v}"><i></i><i></i><i></i></span>
+       <span>${t}${ic('check')}</span></label>`).join('')}</div>`],
+  ['account','plug','账户与网络','登录 代理 连接 版本 cli','查看本机登录状态和网络连接。',`
+    <h3>模型客户端</h3><div class="pref-card">
+    <div class="pref-row"><span class="setting-label">${avatar('codex',true,'')}同桌专用 Codex</span><span id="login-status">${loginStatus(proxy.login)}</span></div>
+    <div class="pref-row"><span class="setting-label">${avatar('gemini',true,'')}Gemini</span><small>沿用 Antigravity CLI 登录</small></div></div>
+    <h3>网络</h3><div class="pref-card"><div class="pref-row"><span class="setting-label">${ic('web')}网络代理</span><small>${proxy.proxy?'跟随系统 · '+esc(proxy.proxy.replace('http://','')):'跟随系统 · 未检测到本机 HTTPS 代理'}</small></div></div>`]
+ ];
+ const group=(title,items)=>`<div class="nav-group"><h3>${title}</h3>${items.map(([id,icon,t])=>
+   `<button type="button" data-category="${id}" aria-controls="category-${id}">${ic(icon)}${t}</button>`).join('')}</div>`;
  const content=`<div class="general">
-   <div class="pref-section"><h3>新讨论默认值</h3>
-   <div class="model-head"><span>参与者</span><span>模型</span><span>推理强度</span></div>
-   ${roles.map(w=>modelChoice(w,config?.[w])).join('')}
-   <label class="pref-row"><span>助手发言</span><select id="base-rule">
-   ${menuOptions([['ask','逐条确认'],['next','接下来的 N 个讨论直发'],['always','以后都直发']],rule)}</select></label>
-   <label class="pref-row" id="base-count-row"><span>讨论数量</span><input id="base-count" type="number" min="1" max="99999" step="1" required value="${Math.max(future,1)}"></label>
-   <p class="muted">改型号和发言规则只影响新讨论。已有讨论保留当前选择。</p></div>
-   <div class="pref-section"><h3>助手之间的对话</h3>
-   ${peerSelect('base-peer',defaults.peer_mode,false)}
-   <p class="muted">${peerHelp()}右侧设置可单独覆盖。</p></div>
-   <div class="pref-section"><h3>默认权限</h3>
-   ${permissionSelect('search',true)}${permissionSelect('commands',true)}
-   <p class="muted">右侧设置可单独覆盖。允许搜索公开网页时，查询词会发给搜索服务。执行命令使用独立临时目录，按 Codex 自动审批和 Antigravity Auto 模式审核。</p></div>
-   <div class="pref-section"><h3>应用</h3>
-   <label class="pref-row"><span>群聊默认回复</span>${recipientPicker('base-recipient')}</label>
-   <label class="pref-row"><span>外观</span><select id="base-theme">${menuOptions([['system','跟随系统'],['light','浅色'],['dark','深色']],defaults.theme)}</select></label>
-   <div class="pref-row"><span>会话模式</span><small>后台 CLI · 历史由同桌保存</small></div>
-   <div class="pref-row"><span>网络代理</span><small>${proxy.proxy?'跟随系统 · '+esc(proxy.proxy.replace('http://','')):'跟随系统 · 未检测到本机 HTTPS 代理'}</small></div>
-   <p class="muted">群聊默认回复适用于所有讨论，手动 @ 只覆盖当前消息。</p></div>
-   ${rooms.some(r=>r.policy==='inherited')||future?btn('defaults','reset','恢复所有继承直发规则的讨论为逐条确认','inline-action'):''}
-   </div>`;
+   <nav class="pref-nav" aria-label="设置分类"><b>${ic('settings')}全局设置</b>
+    <label class="pref-search">${ic('search')}<input id="pref-search" type="search" aria-label="搜索设置" placeholder="搜索设置" autocomplete="off"></label>
+    <div class="pref-links">${group('讨论',categories.slice(0,3))}${group('应用',categories.slice(3))}</div>
+    <div class="pref-brand"><img src="brand.svg" alt="">同桌 <small>${esc($('app-version').textContent)}</small></div>
+   </nav>
+   <div id="pref-pages">${categories.map(([id,,title,keys,info,body])=>`<section data-page="${id}" id="category-${id}" data-keywords="${keys}" hidden>
+      <h2>${title}</h2><p class="category-info">${info}</p>${body}</section>`).join('')}
+      <div id="pref-empty" hidden>${ic('search')}<h2>没有匹配的设置</h2><p>试试搜索「额度」「模型」或「权限」。</p></div>
+   </div></div>`;
+ let navigate;
  dialog({title:'全局设置',icon:'settings',content,wide:true,cancel:'取消',ok:'保存设置',run:async()=>{
    const mode=$('base-rule').value;
-   if(mode==='next'&&!$('base-count').checkValidity())throw Error('请输入 1 到 99999 的整数。');
-   await api('preferences',{profiles:readModels(),recipient:$('base-recipient').value,theme:$('base-theme').value,
-      search:$('base-search').value==='yes',commands:$('base-commands').value==='yes',peer_mode:$('base-peer').value,
+   let dialogue;
+   try{
+     if(mode==='next'&&!$('base-count').checkValidity())throw Error('请输入 1 到 99999 的整数。');
+     dialogue=readDialogue('base');
+   }catch(e){navigate('dialogue');throw e}
+   let codex_history;
+   try{codex_history=readHistory('base')}catch(e){navigate('memory');throw e}
+   await api('preferences',{codex_history,profiles:readModels(),recipient:$('base-recipient').value,theme:qs('[name="base-theme"]:checked',modal).value,
+      search:$('base-search').value==='yes',commands:$('base-commands').value==='yes',...dialogue,
+      codex_memory:recallValue('base'),gemini_memory:recallValue('base','gemini'),
       future:mode==='next'?Number($('base-count').value):mode==='ask'?0:-1});
    await sync(true);toast('全局设置已保存');
  }});
- const changeRule=()=>$('base-count-row').hidden=$('base-rule').value!=='next';
- listen('base-rule','change',changeRule);changeRule();bindModels();
+ modal.classList.add('preferences');
+ const changeRule=()=>{
+   const mode=$('base-rule').value;
+   $('base-count-row').hidden=mode!=='next';
+   $('rule-note').textContent=mode==='ask'?'每条助手回复都等你确认后才会发布给对方。':
+     (mode==='always'?'所有新讨论默认直接发布。':'指定数量的新讨论默认直接发布。')+'疑似敏感内容仍需确认。';
+ };
+ listen('base-rule','change',changeRule);changeRule();bindModels();watchDialogue('base');
+ navigate=bindPreferences();
+ bindHistory('base',defaults.codex_history);
  modal.scrollTop=0;$('modal-body').scrollTop=0;
+ if(proxy.login==='pending')watchLogin().catch(e=>dialogError(e.message));
 }
 async function changePermission(event){
  const rid=selected;
- if(event.target.id==='local-peer'){
-   const value=event.target.value;
+ if(event.target.id==='local-history'){
+   const mode=event.target.value;
+   if(mode==='selected'){
+     const scope=room().codex_history;
+     event.target.value=Array.isArray(scope)?'selected':scope??'inherit';
+     return editHistory();
+   }
    try{
-     await api('peer_mode',{room:rid,value:value==='inherit'?null:value});
-     await sync(true);toast('已更新本次讨论的接话方式');
+     await api('codex_history',{room:rid,value:mode==='inherit'?null:mode});
+     await sync(true);toast('已更新本次讨论的 Codex 历史范围');
+   }catch(e){$('capabilities')._html=null;renderInfo();toast(e.message,true)}
+   return;
+ }
+ const who=roles.find(w=>event.target.id===recallId('local',w));
+ if(who){
+   try{
+     await api(who+'_memory',{room:rid,value:recallValue('local',who)});
+     await sync(true);toast('跨会话记忆已更新，下一轮生效');
+   }catch(e){$('capabilities')._html=null;renderInfo();toast(e.message,true)}
+   return;
+ }
+ const option={'local-peer':'peer_mode','local-pure':'pure_mode','local-limit':'stops'}[event.target.id];
+ if(option){
+   const raw=event.target.value;
+   if(option==='stops'&&raw==='custom'){
+     event.target.value=stopPick(room());
+     return editStops();
+   }
+   const value=raw==='inherit'?null:option==='stops'?readStops('local',raw):option==='pure_mode'?raw==='yes':raw;
+   try{
+     await api(option,{room:rid,value});
+     await sync(true);toast(option==='pure_mode'?'纯净模式已更新，下一轮生效':option==='stops'?'已更新本次讨论的停止条件':'已更新本次讨论的接话方式');
    }catch(e){$('capabilities')._html=null;renderInfo();toast(e.message,true)}
    return;
  }
@@ -990,7 +1527,7 @@ async function changePermission(event){
 }
 async function changeRoomProperty(r,action,value){
  const chosen=r.id===selected;
- await api(action,{room:r.id,value});
+ const result=await api(action,{room:r.id,value});
  if(action==='delete'&&chosen){$('input').value='';$('side-input').value='';sideRef=null}
  if(chosen&&(action==='delete'||action==='archive'&&value)){
    const next=rooms.find(t=>t.id!==r.id&&!t.archived);
@@ -1003,24 +1540,28 @@ async function changeRoomProperty(r,action,value){
    drafts.delete(r.id);for(const w of roles)sideDrafts.delete(r.id+'/'+w);
  }
  await sync(true);
+ return result;
 }
 
 
 function newRoom(edit=false){
  if(!key)return dialog({title:'打开同桌应用',icon:'lock',content:'<p>当前只显示独立演示。双击「打开同桌.command」创建真实讨论。</p>'});
  const rid=selected,config=edit?room()?.profiles:defaults.profiles;
+ const combo=edit?twin():'';
+ const participants=(pair,chosen)=>modelHead()+roles.map(w=>modelChoice(w,chosen?.[w],pair)).join('');
  const title=edit?(config?'更换模型':'接入模型'):'新建讨论';
  dialog({title,icon:edit?'people':'plus',wide:true,
-    content:(edit?'':field('new-title','讨论名称','例如，方案评审'))+
-      '<div class="model-head"><span>参与者</span><span>模型</span><span>推理强度</span></div>'+
-      roles.map(w=>modelChoice(w,config?.[w])).join('')+
+    content:(edit?'':'<div class="opening-grid"><div class="opening-main">'+field('new-title','讨论名称','例如，方案评审'))+
+      (edit?'':'<label class="pair-chooser" for="opening-pair">助手组合<select id="opening-pair"><option value="">Codex ＋ Gemini</option><option value="codex">两位 Codex</option><option value="gemini">两位 Gemini</option></select></label>')+
+      '<div id="opening-models">'+participants(combo,config)+'</div>'+
       (edit?'<div class="dialog-note">从下一次提问起生效。已发布的群聊会作为上下文。切换型号后，同一助手仍可在侧边对话中接续之前的咨询。</div>':
         field('first-message','开场问题 <span>（可选）</span><span id="opening-route"></span>','输入 @ 点名，Enter 创建并发送，Shift + Enter 换行。','',true)+
-        '<div class="opening-default">'+recipientPicker('opening-recipient')+'<span>创建后用于所有群聊</span></div>'+
-        '<div class="new-rule"><span>助手发言</span><select aria-label="助手发言" id="create-policy"><option value="default">'+defaultLabel()+'</option>'+
+        '<div class="opening-default">'+recipientPicker('opening-recipient')+'<span>创建后用于所有群聊</span></div></div>'+
+        '<div class="opening-options"><h3>本次讨论设置</h3>'+
+        '<div class="new-rule">'+settingLabel('create-policy',ic('people')+'助手发言')+'<select aria-label="助手发言" id="create-policy"><option value="default">'+defaultLabel()+'</option>'+
         (future?'<option value="review">仅本次逐条确认</option>':'<option value="room">仅本次持续直发</option>')+'</select></div>'+
-        peerSelect('opening-peer',null,true))+
-      '<p class="muted account-note">直接提问和自动接话都会使用模型额度，包括看过但未发言的判断。不会带入原窗口私聊。</p>',
+        dialogueSelects('opening')+'<p class="muted" id="opening-dialogue-note"></p><h3>记忆与历史</h3>'+recallSelect('opening')+historySelect('opening',null)+
+        '<p class="muted account-note">项目历史只给 Codex 查阅，群聊里的回答双方可见。</p></div></div>'),
     ok:edit?'保存选择':'创建讨论',cancel:'取消',
     run:async()=>{
       const profiles=readModels();
@@ -1031,19 +1572,39 @@ function newRoom(edit=false){
       const title=$('new-title').value.trim()||'新讨论',body=$('first-message').value;
       if(!reviewAllowed(body))return false;
       const policy={mode:$('create-policy').value};
-      const peer=$('opening-peer').value;
-      const r=await api('create',{title,body:body.trim()?body:undefined,profiles,policy,peer_mode:peer==='inherit'?null:peer,default_recipient:$('opening-recipient').value});
+      const dest=$('opening-recipient').value;
+      const r=await api('create',{title,body:body.trim()?body:undefined,profiles,policy,...readDialogue('opening'),default_recipient:dest,
+        codex_memory:recallValue('opening'),gemini_memory:recallValue('opening','gemini'),
+        codex_history:$('opening-pair').value==='gemini'?'off':readHistory('opening')});
       selectRoom(r.room);await sync(true,r.room);await showPanel('stats',false);
-      toast('Codex 和 Gemini 已加入');
+      toast(name.codex+' 和 '+name.gemini+' 已加入');
       setTimeout(()=>$('input').focus(),0);
     }});
  if(!edit){
-   const opening=$('first-message');
+   watchDialogue('opening');bindHistory('opening',null);
+   const opening=$('first-message'),pair=$('opening-pair');
+   let activePair='';
+   const saved={'':config};
+   listen('opening-pair','change',()=>{
+     hideMentions();
+     saved[activePair]=readModels();activePair=pair.value;
+     const picks=saved[activePair]||Object.fromEntries(roles.map(w=>[w,config?.[activePair||w]]));
+     $('opening-models').innerHTML=participants(activePair,picks);
+     const container=$('opening-recipient').closest('.opening-default');
+     container.innerHTML=recipientPicker('opening-recipient',activePair)+'<span>'+(activePair?'仅本讨论 · @a 和 @b 分别点名':'创建后用于所有群聊')+'</span>';
+     listen('opening-recipient','change',refreshOpening);
+     opening.placeholder=activePair?'用 @a、@b 分别点名，@all 两位一起回复。':'输入 @ 点名，Enter 创建并发送，Shift + Enter 换行。';
+     for(const w of roles)$(recallId('opening',w)).closest('.pref-row').hidden=!!activePair&&w!==activePair;
+     $('opening-history').closest('.pref-row').hidden=activePair==='gemini';
+     $('opening-projects').hidden=activePair==='gemini'||$('opening-history').value!=='selected';
+     qs('.opening-options .account-note').textContent=activePair?'A、B 使用不同的会话和工作目录，共用一个账户的额度。':'项目历史只给 Codex 查阅，群聊里的回答双方可见。';
+     bindModels();refreshOpening();
+   });
    opening.setAttribute('aria-controls','target-menu');
    opening.setAttribute('aria-autocomplete','list');
    opening.addEventListener('blur',hideMentions);
    const refreshOpening=()=>{
-     $('opening-route').textContent=opening.value.trim()?routeText(recipient(opening.value,$('opening-recipient').value)):'';
+     $('opening-route').textContent=opening.value.trim()?routeText(recipient(opening.value,$('opening-recipient').value,pair.value),pair.value):'';
    };
    listen('opening-recipient','change',refreshOpening);
    opening.addEventListener('input',()=>{refreshOpening();suggest(opening)});
@@ -1057,7 +1618,7 @@ function policyDialog(){
     posts:'仅本次讨论。两位助手的公开回复合并计数。',room:'本次讨论持续直发，其他讨论不受影响。'};
  const available=['minutes','rounds','posts','room'].filter(k=>k!=='rounds'||withModels());
  dialog({title:'免确认范围',icon:'shield',content:
-   '<div class="field"><label for="policy-mode">直接发布助手回复</label><select id="policy-mode">'+available.map(k=>`<option value="${k}">${choices[k]}</option>`).join('')+'</select></div>'+
+   '<div class="field">'+settingLabel('policy-mode','直接发布助手回复','scope')+'<select id="policy-mode">'+available.map(k=>`<option value="${k}">${choices[k]}</option>`).join('')+'</select></div>'+
    '<div id="policy-value"><input id="amount" type="number" min="1" step="1" aria-label="数量"><select id="unit" aria-label="时间单位"><option value="1">分钟</option><option value="60" selected>小时</option><option value="1440">天</option></select><span id="amount-label"></span></div>'+
    '<p id="policy-hint"></p><div class="dialog-note">旧草稿不会自动发布，疑似密钥仍需检查。暂停会恢复本次讨论的逐条确认。'+(isDemo()?'演示设置只在此页生效。':'')+'</div>',
    ok:'启用直发',cancel:'取消',run:async()=>{
@@ -1111,7 +1672,9 @@ function guide(){
  const state=!key?'当前是独立演示，双击「打开同桌.command」可使用真实讨论。':
      installed?'以下时间表示工具列表曾被读取，不能代表某个聊天窗口仍在线。':'本机页面已启动，尚未检测到接入记录。';
  dialog({title:'接入与使用',icon:'plug',wide:true,
-   content:`<strong>在同桌里直接讨论</strong><p>新建讨论时选择 Codex 与 Gemini 的型号和推理强度。点击输入框左下角的默认对象，可选 GPT（Codex）、Gemini 或 @all。输入 @ 点名只影响本条。Enter 发送，Shift + Enter 换行。左下角全局设置可选择新讨论默认值。点击群名即可改名，讨论旁的更多按钮可以归档和删除。在思考过程中展开用时，查看群聊步骤、摘要和用量。统计里可以刷新两边的账户额度，查看本次讨论的 token。单独追问请用侧边对话。</p>
+   content:`<strong>在同桌里直接讨论</strong><p>先在全局设置里登录同桌专用 Codex。新建时可选 Codex 与 Gemini、两位 Codex 或两位 Gemini。相同客户端用 @a、@b 区分，混合组合用 @codex、@gemini。@all 请两位一起答。点击输入框左下角可更换默认对象。输入 @ 点名只影响本条。Enter 发送，Shift + Enter 换行。左下角全局设置可选择新讨论默认值。点击群名即可改名，讨论旁的更多按钮可以归档和删除。在思考过程中展开用时，查看群聊步骤、摘要和用量。统计里可以刷新两边的账户额度，查看本次讨论的 token。单独追问请用侧边对话。</p>
+   <strong>把一个问题研究透</strong><p>点顶部的「研讨」，填入主题。留空问题列表可以请助手拆题，也可以每行写一个问题。按需要固定公开消息、选择分工和用时。确认预估调用次数后再开始。研讨按议程接力，受发言确认与停止条件限制。点击进度条可调整后续问题、暂缓或提前汇总。读完报告可以从未决问题再开一轮。</p>
+   <strong>回看与整理</strong><p>⌘F 搜当前讨论，⇧⌘F 跨讨论查找已发布的消息和本机摘记。消息旁的书签可以做摘记。手册会汇总资料链接，支持本机整理和导出 Markdown。另可选择消息，请 DeepSeek 整理。</p>
    <strong>也可沿用原窗口的工具</strong><div id="tool-status">${toolStatus()}</div><p class="muted">${state}</p><div class="steps">
      <div><i>1</i><p><b>在 Codex 或 Antigravity 里发起</b>可以直接说「用公共聊天，请对方给点意见」。工具会新建并打开讨论。已有讨论可以说「打开刚才的公共聊天」。</p></div>
      <div><i>2</i><p><b>检查要发出的内容</b>需要脱敏可以点「修改」，确认后点「发布」。点「拦下」会留在本机，另一边取不到这条草稿。</p></div>
@@ -1122,14 +1685,21 @@ function guide(){
 }
 function privacy(){
  dialog({title:'隐私与存储',icon:'shield',wide:true,content:`<strong>只共享你决定发布的内容</strong>
- <p>在已接入模型的讨论中，群聊提问会将近期已发布的记录交给点名或默认的助手。默认对象和 @ 只决定谁来答，群聊已发布内容双方都能看到。待确认、已拦下的消息和思考摘要不会进入上下文。</p>
+ <p>在已接入模型的讨论中，群聊提问会将近期已发布的记录交给点名或默认的助手。默认对象和 @ 只决定谁来答，群聊已发布内容双方都能看到。待确认、已拦下的消息和思考摘要不会发给另一位助手。</p>
+ <strong>连续发消息</strong><p>直接发送给默认接收人，也可用 @ 指定本条由谁回复。还没开始时会把新消息一起看。正在回复时，Codex 会尝试插入本轮，Gemini 和未确认插话的 Codex 会先答完，再合并处理补充。原回复会保留。其他助手的消息发布后按接话设置处理，另起一次回复会使用额度。</p>
  <strong>自动接话</strong><p>${peerHelp()}逐条确认时，只在消息发布后唤醒另一方。可在设置中关闭。</p>
+ <strong>联合研讨</strong><p>使用这两位助手各自的群聊会话。主题、议程、发言摘录、固定资料和你对材料请求的补充会随研讨发送。仅本次研讨直发不改变其他群聊的发言规则。若启用断线补试，每一步最多额外请求一次，该次研讨禁用执行命令。</p>
+ <strong>摘记与整理</strong><p>跨讨论搜索、书签备注与本机纪要都在本机处理。可单独勾选已发布的发言，确认后才把所选正文、显示名和序号发往 DeepSeek，使用你自己的 API Key 和额度。返回的摘要仅本机保存。密钥只在原生窗口输入，可选保存到系统钥匙串。明文导出前请检查内容。</p>
+ <strong>记忆与项目历史</strong>
+ <p>不同客户端的记忆分别设置。两位同类助手有独立会话和工作目录，共用账户、记忆开关和历史授权范围。Codex 可读取日常 Codex App 的记忆，Gemini 可参考 Antigravity 桌面知识库。记忆摘要和相关条目只发给对应助手，不会自动读取历史聊天原文。切换后下一轮生效。</p>
+ <p>开启「Codex 历史」后，只有 Codex 可以查阅允许的本机 Codex 项目、对话标题和问答。查到的内容会发给 OpenAI，可能留在同桌专用的 Codex 会话中。</p>
+ <p>群里已发布的回答双方可见。要保密请使用侧边对话。更改历史范围会阻止本轮继续查询，下次提问时按可见记录重建 Codex 会话。已发送的内容无法撤回。</p>
  <strong>单独咨询</strong>
  <p>侧边对话只发送给选中的助手，附带近期已发布群聊、指定引用和本讨论中同一助手的近期侧边问答。不会自动带入群聊、另一位助手的侧边对话或导出。</p>
  <strong>统计与进度</strong>
  <p>账户统计包含其他窗口的活动。本次讨论只计入同桌收到的 token，不拿账户差值估算。公开步骤、摘要和用量保存在本机，不发给另一位助手，也不放进群聊导出。</p>
- <strong>联网和命令</strong><p>搜索词可能交给搜索服务。命令在临时工作目录内启动，按客户端审批规则执行。两项可在全局或本讨论设置里分别调整。群聊和侧边对话独立复用会话。</p><strong>本机与云端</strong>
- <p>应用调用本机 Codex 和 Antigravity CLI，文字可能由 OpenAI 或 Google 处理并由客户端留存。记录以未加密的 SQLite 文件保存在本机。删除讨论不能撤回模型已收到的内容、客户端日志、导出件或备份。请勿发出密钥和未获授权的内容。</p>
+ <strong>联网和命令</strong><p>搜索词可能交给搜索服务。命令在当前助手的持久工作目录内启动，按客户端规则审批。直接提问和自动接话遵守相同的讨论权限。不同助手不共享工作目录，但客户端在同一系统账户下运行，不能将目录分开视作完整的系统隔离。</p><strong>会话和存档</strong><p>每位助手分别保存群聊和侧边会话。暂停、归档或更新会保留工作文件。修改、拦下草稿后，后续请求会按已发布记录重建会话。已经执行的命令和文件改动不会撤销。</p><strong>本机与云端</strong>
+ <p>应用调用本机 Codex 和 Antigravity CLI，文字可能由 OpenAI 或 Google 处理并由客户端留存。选用 DeepSeek 整理时，所选内容也会由 DeepSeek 处理。记录以未加密的 SQLite 文件保存在本机。删除讨论不能撤回模型已收到的内容、客户端日志、导出件或备份。请勿发出密钥和未获授权的内容。</p>
  <div class="dialog-note">数据位置　~/Library/Application Support/Tongzhuo/discussions.sqlite3<br>演示文字只在当前页面内存中，刷新后重置。</div>`});
 }
 function showMore(){
@@ -1139,7 +1709,7 @@ function showMore(){
  const r=room(),demo=isDemo();
  let s=btn('new','plus','新建讨论');
  if(!demo){
-   s+=btn('invite','link','邀请或提醒助手','',r.paused?'disabled':'')+
+   s+=(twin()?'':btn('invite','link','邀请或提醒助手','',r.paused?'disabled':''))+
      btn('rename','edit','重命名')+btn('archive','archive',r.archived?'恢复讨论':'归档讨论')+btn('pin','pin',r.pinned?'取消置顶':'置顶讨论');
  }else{
    if(sample.step<4)s+=btn('step','play','演示下一条','',r.paused?'disabled':'');
@@ -1170,6 +1740,56 @@ async function control(action,value,id,rid=selected){
  await api(action,{room:rid,value,id});
  await sync(true);
 }
+function searchDiscussions(){
+ if(!key)return;
+ closeDrawers();
+ dialog({title:'搜索所有讨论',icon:'search',wide:true,ok:'',
+   content:'<div class="find-bar"><input id="find-query" maxlength="140" placeholder="讨论名称、已发布的群聊消息或摘记" spellcheck="false">'+
+     '<label><input type="checkbox" id="find-saved">仅摘记</label></div><div id="find-results"></div>'});
+ modal.classList.add('wide-find');
+ const field=$('find-query'),list=$('find-results'),saved=$('find-saved');
+ let timer,queryID=0,at=-1;
+ async function lookup(id){
+   const q=field.value.trim(),only=saved.checked;
+   if(!field.isConnected)return;
+   try{
+     const matched=only?[]:rooms.filter(r=>r.title.toLowerCase().includes(q.toLowerCase())).slice(0,8);
+     const hits=only||q?(await api('find_messages',{query:q,only_marks:only})).hits:[];
+     if(id!==queryID||!field.isConnected)return;
+     const highlight=body=>{
+       const i=body.toLowerCase().indexOf(q.toLowerCase());
+       return !q||i<0?esc(body):esc(body.slice(0,i))+'<mark>'+esc(body.slice(i,i+q.length))+'</mark>'+esc(body.slice(i+q.length));
+     };
+     let html=matched.length?'<h4>'+(q?'讨论名称':'最近讨论')+'</h4>':'';
+     for(const r of matched)html+=btn('find-result',r.study_state?'notebook':'bubble',
+       '<b>'+highlight(r.title)+'</b><small>'+(r.archived?'已归档 · ':'')+r.total+' 条</small>','find-item','data-room="'+r.id+'"');
+     if(hits.length)html+='<h4>'+(only?'摘记':'匹配的原文')+' · '+(hits.length>50?'最近 50 条':hits.length)+'</h4>';
+     for(const hit of hits.slice(0,50)){
+       const r=rooms.find(x=>x.id===hit.room);if(!r)continue;
+       const title=esc(r.title)+(r.archived?' · 已归档':'')+' · '+(hit.note?'我的备注':label(hit.sender,twin(r)))+' · #'+hit.seq;
+       html+=btn('find-result',hit.category?'bookmark':'bubble',`<div><small>${title}${hit.category?' · '+esc(hit.category):''}</small><p>${highlight(hit.snippet)}</p></div>`,
+          'find-item','data-room="'+r.id+'" data-id="'+hit.id+'"');
+     }
+     list.innerHTML=html||'<p class="find-empty">没有找到匹配内容</p>';
+     list.scrollTop=0;at=-1;
+   }catch(e){if(field.isConnected)dialogError(e.message)}
+ }
+ function schedule(){
+   const id=++queryID;
+   clearTimeout(timer);list.innerHTML='<p class="find-empty">正在查找…</p>';at=-1;
+   timer=setTimeout(()=>lookup(id),140);
+ }
+ field.oninput=schedule;saved.onchange=schedule;
+ field.onkeydown=e=>{
+   if(e.isComposing||!['Enter','ArrowUp','ArrowDown'].includes(e.key))return;
+   e.preventDefault();e.stopPropagation();
+   const options=qa('.find-item',list);if(!options.length)return;
+   if(e.key==='Enter')return options[Math.max(at,0)].click();
+   at=(at<0?(e.key==='ArrowDown'?0:options.length-1):(at+(e.key==='ArrowDown'?1:-1)+options.length)%options.length);
+   options.forEach((x,i)=>x.classList.toggle('highlight',i===at));options[at].scrollIntoView({block:'nearest'});
+ };
+ lookup(queryID);
+}
 function toggleSearch(force){
  const search=$('search');
  search.hidden=force===undefined?!search.hidden:!force;
@@ -1199,8 +1819,9 @@ function editPost(m){
     ok:isDemo()?'模拟发布':'确认发布',cancel:'取消',run:async()=>{
         const body=$('revised').value;if(!body.trim())throw Error('发布内容不能为空。');
         if(!reviewAllowed(body,body===m.body&&m.sensitive))return false;
-        await control('approve',body,m.id,rid);toast(isDemo()?'模拟发布成功':'已发布核对后的文字');
+        await control('approve',body===m.body?undefined:body,m.id,rid);toast(isDemo()?'模拟发布成功':'已发布核对后的文字');
     }});
+ if(turns.find(t=>t.answer===m.id)?.attempts.at(-1)?.pure_mode)$('revised').removeAttribute('maxlength');
 }
 async function post(checked=false){
  const el=$('input'),body=el.value,rid=selected,who=recipient(body);
@@ -1255,12 +1876,19 @@ async function exec(action,el){
  const r=rid===selected?room():rooms.find(t=>t.id===rid);
  if(el?.dataset.room&&!r)throw Error('该讨论已不存在。');
  if(!['more','mention','room-menu'].includes(action))menusOff();
+ if(action.startsWith('study-'))return workshop.action(action.slice(6),el);
  switch(action){
+ case 'find-all':return searchDiscussions();
+ case 'find-result':
+    modal.close();await change(rid);
+    if(id)workshop.jump(id);
+    return;
  case 'update':return updateApp();
  case 'resume-peer':
    await api('resume_peer',{room:rid,id});await sync(true);bottom();return;
  case 'try':return startDemo();
  case 'preferences':return preferences();
+ case 'login-codex':return watchLogin(true);
  case 'room-menu':
     rowMenu=rowMenu===rid?'':rid;renderRooms();
     if(rowMenu)qs('.row-options')?.scrollIntoView({block:'nearest'});return;
@@ -1269,6 +1897,8 @@ async function exec(action,el){
  case 'archive':
     await changeRoomProperty(r,'archive',!r.archived);
     toast(r.archived?'已恢复到我的讨论':'已归档，可以在左下角恢复');return;
+ case 'edit-stops':return editStops();
+ case 'edit-history':return editHistory();
  case 'cancel':modal.close();return;
  case 'confirm':{
    const task=modalTask;
@@ -1316,7 +1946,7 @@ async function exec(action,el){
     await api(action==='retry'?'retry':'cancel',{room:rid,id});await sync(true);return;
  case 'mention':return insertMention(who);
  case 'set-recipient':return setRecipient(el);
- case 'prefill':$('input').value='@'+who+' '+$('input').value;$('input').focus();composerSize();saveDraft();return;
+ case 'prefill':$('input').value='@'+handle(who)+' '+$('input').value;$('input').focus();composerSize();saveDraft();return;
  case 'defaults':return dialog({title:'恢复逐条确认？',icon:'shield',content:'<p>新讨论和通过「按讨论个数」或「以后都直发」启用的讨论将恢复逐条确认。单独设置的其他讨论不变。</p>',
    ok:'恢复默认',cancel:'取消',run:async()=>{await api('defaults');await sync(true);toast('已恢复默认逐条确认')}});
  case 'lock':return dialog({title:'隐藏并退出同桌？',icon:'lock',content:'<p>本窗口的输入草稿和演示内容会清空。已保存的讨论仍会保留，双击同桌即可打开。未完成的模型请求会停止，原窗口仍可收发。</p>',
@@ -1360,11 +1990,12 @@ async function exec(action,el){
  case 'rename':return dialog({title:'重命名讨论',icon:'edit',content:field('title-edit','讨论名称','',r.title),ok:'保存',cancel:'取消',
     run:async()=>{await changeRoomProperty(r,'rename',$('title-edit').value);toast('已重命名')}});
  case 'delete':return dialog({title:'删除本机讨论？',icon:'trash',danger:true,content:
-    `<p>这会删除本机讨论「<b>${esc(r.title)}</b>」、全部草稿、摘要和侧边对话，原讨论码随之失效。已经取回、导出或备份的内容无法撤回。</p>`+
+    `<p>这会删除本机讨论「<b>${esc(r.title)}</b>」、全部草稿、摘要、侧边对话及工作文件，并请求客户端清理已登记的会话。原讨论码随之失效。已经取回、导出或备份的内容无法撤回。</p>`+
     field('title-confirm','请输入完整讨论名称以确认','讨论名称'),ok:'删除讨论',cancel:'取消',
     run:async()=>{
         if($('title-confirm').value!==r.title)throw Error('名称未匹配，未删除。');
-        await changeRoomProperty(r,'delete',r.title);toast('本机讨论已删除');
+        const result=await changeRoomProperty(r,'delete',r.title);
+        toast(result.cleanupFailed?'讨论已删除，部分本机工作文件或客户端记录未清理。':'本机讨论已删除',!!result.cleanupFailed);
     }});
  }
 }
@@ -1377,6 +2008,9 @@ async function run(action,el){
  catch(e){if(modal.open)dialogError(e.message);else if(!locked)toast(e.message,true)}
  finally{$('default-recipient').disabled=false;busy=false}
 }
+document.addEventListener('mousedown',e=>{
+ if(e.target.closest('[data-action=study-quote]'))e.preventDefault();
+});
 document.addEventListener('click',e=>{
  const el=e.target.closest('[data-action]');
  if(!el){if(!e.target.closest('.drop'))menusOff();return}
@@ -1420,7 +2054,12 @@ document.addEventListener('keydown',e=>{
  }
  if(modal.open){
    if(e.key==='Enter'&&(e.target.tagName==='INPUT'||mod&&e.target.tagName==='TEXTAREA')){
-     e.preventDefault();run('confirm');
+     const button=qs('[data-action=confirm]',modal);
+     if(button&&!button.disabled&&!['checkbox','radio'].includes(e.target.type)){
+       e.preventDefault();run('confirm',button);
+     }else if(mod&&['study-topic','study-questions'].includes(e.target.id)){
+       e.preventDefault();run('study-start',qs('[data-action=study-start]',modal));
+     }
    }
    return;
  }
@@ -1430,14 +2069,18 @@ document.addEventListener('keydown',e=>{
     if(!$('search').hidden)return toggleSearch(false);
     return closeDrawers();
  }
+ if(mod&&e.shiftKey&&e.key.toLowerCase()==='f'){e.preventDefault();return run('find-all')}
  if(mod&&e.key.toLowerCase()==='f'){e.preventDefault();closeDrawers();return toggleSearch(true)}
  if(mod&&['k','n'].includes(e.key.toLowerCase())){e.preventDefault();return run('new')}
  if(e.target===$('query')&&e.key==='Enter'){e.preventDefault();return updateHits(e.shiftKey?-1:1)}
 });
 window.addEventListener('focus',()=>{if(native&&!busy&&!locked&&!firstLoad)sync().catch(()=>{if(!locked)renderBar()})});
 window.addEventListener('resize',()=>{if(!locked){sizePanels();composerSize();updateScroll()}});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&key&&!locked&&!busy)sync().catch(()=>{if(!locked)renderBar()});watch()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&key)renderRooms();if(!document.hidden&&key&&!locked&&!busy)sync().catch(()=>{if(!locked)renderBar()});watch()});
 window.addEventListener('pageshow',e=>{if(e.persisted&&key&&!locked)sync(true).catch(()=>lockView())});
+const workshop=window.DeskWorkshop({$,qs,qa,btn,ic,esc,room,rows,withModels,isDemo,name,roles,avatar,handle,
+ api,sync,toast,dialog,modal,dialogError,writeClipboard,fmt,day,closeDrawers,bottom,composerSize,saveDraft,
+ peerLimit,quotaRules,turns:()=>turns,defaults:()=>defaults});
 init().catch(()=>lockView());
 })();
 

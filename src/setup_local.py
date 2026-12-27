@@ -18,13 +18,13 @@ import tempfile
 os.umask(0o077)
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from releases import VERSION
+from releases import VERSION, bundle, release_dir
 
 HOME=Path.home()
 BASE=HOME/'Library/Application Support/Tongzhuo'
 BUNDLE=BASE/'同桌.app'
 SCRIPT=BUNDLE/'Contents/Resources/app/desk.py'
-SOURCE=Path(__file__).resolve().parent.parent/'dist'/f'同桌 {VERSION}.app'
+SOURCE=bundle(release_dir(HOME),VERSION)
 INSTALLED=BASE/'installed.json'
 PENDING=BASE/'pending.json'
 CONFIGS={'codex':HOME/'.codex/config.toml','antigravity':HOME/'.gemini/config/mcp_config.json'}
@@ -143,7 +143,9 @@ def verify_bundle(path):
         raise Stop('找不到完整的同桌应用，请先构建当前版本的同桌。')
     if any(p.is_symlink() for p in path.rglob('*')):
         raise Stop('同桌应用含意外的文件链接，已停止。')
-    for name in ['desk.py','store.py','bridge.py','desktop.py','turns.py','agents.py','clients.py','quota.py','releases.py','setup_local.py','web/index.html','web/app.js','web/style.css','web/brand.svg']:
+    for name in ['desk.py','store.py','bridge.py','desktop.py','turns.py','agents.py','clients.py',
+                 'recall.py','codex_history.py','gemini_recall.py','research.py','quota.py','releases.py','setup_local.py',
+                 'web/index.html','web/app.js','web/workshop.js','web/workshop.css','web/style.css','web/brand.svg']:
         if not (path/'Contents/Resources/app'/name).is_file():
             raise Stop('同桌应用资源不完整，未接入。')
     if subprocess.run(['/usr/bin/codesign','--verify','--strict',str(path)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:

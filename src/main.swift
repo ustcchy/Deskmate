@@ -5,10 +5,15 @@ import Foundation
 import Darwin
 
 #if DESK_TEST
+private let testHome = Bundle.main.bundleURL.deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
 private let testRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
-    Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent,
-    isDirectory:true)
+    testHome.lastPathComponent, isDirectory:true)
+private let runtimeHome = testHome.path
+#else
+private let runtimeHome = NSHomeDirectory()
 #endif
+private let runtimeEnvironment = ["PATH":"/usr/bin:/bin","HOME":runtimeHome,"LANG":"en_US.UTF-8"]
 
 // The child can only receive JSON through its inherited pipes. No requests in process arguments.
 private final class DeskPipe {
@@ -32,7 +37,7 @@ private final class DeskPipe {
         #endif
         task.arguments=args
         task.currentDirectoryURL=resources
-        task.environment=["PATH":"/usr/bin:/bin","HOME":NSHomeDirectory(),"LANG":"en_US.UTF-8"]
+        task.environment=runtimeEnvironment
         task.standardInput=input
         task.standardOutput=output
         #if DESK_TEST
@@ -75,6 +80,7 @@ private final class DeskPipe {
 @MainActor
 final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
     private let pipe=DeskPipe()
+    private let organizer=DeepSeekOrganizer()
     private var window:NSWindow!
     private var web:WKWebView!
     private let resources=Bundle.main.resourceURL!.appendingPathComponent("app",isDirectory:true)
@@ -113,7 +119,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         #endif
         window=NSWindow(contentRect:frame,styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
-        window.title="同桌 \(version) · Codex 与 Gemini"
+        window.title="同桌 \(version) · 联合研讨"
         window.contentMinSize=NSSize(width:375,height:515)
         window.isReleasedWhenClosed=false
         window.isRestorable=false
@@ -136,7 +142,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         return true
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { true }
-    func applicationWillTerminate(_ notification:Notification) { pipe.close() }
+    func applicationWillTerminate(_ notification:Notification) { organizer.cancel();pipe.close() }
     func webViewWebContentProcessDidTerminate(_ webView:WKWebView) {
         webView.loadFileURL(index,allowingReadAccessTo:webRoot)
     }
@@ -166,17 +172,45 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
             replyHandler(["ok":true],nil)
             guard !reportedReady, let id=Bundle.main.bundleIdentifier else { return }
             reportedReady=true
-            // Paths come from macOS, never the web page. The helper only accepts
-            // local builds registered alongside the fully loaded current version.
+            // Only an installed build can retire older versions. Do not inspect
+            // the parent folder of a copy launched from another location.
             let active=NSRunningApplication.runningApplications(withBundleIdentifier:id)
                 .compactMap { $0.bundleURL?.path }
             let task=Process()
             task.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
+            task.environment=runtimeEnvironment
+            task.currentDirectoryURL=resources
             task.arguments=["-I",resources.appendingPathComponent("releases.py").path,"retire"]+active
             task.standardInput=FileHandle.nullDevice
             task.standardOutput=FileHandle.nullDevice
             task.standardError=FileHandle.nullDevice
             try? task.run()
+        case "deepseek":
+            guard !busySaving,!organizer.busy,let room=data["room"] as? String,let ids=data["ids"] as? [Int] else {
+                replyHandler(["error":"请先完成当前整理或导出。"],nil);return
+            }
+            pipe.request(["action":"summary_source","room":room,"ids":ids]) { [self] value,error in
+                guard let records=(value as? [String:Any])?["messages"] as? [[String:Any]] else {
+                    replyHandler(value,error);return
+                }
+                organizer.start(window,records:records){ [self] text,note in
+                    guard let text=text else {
+                        if let note=note {replyHandler(["error":note],nil)}
+                        else {replyHandler(["cancelled":true],nil)}
+                        return
+                    }
+                    pipe.request(["action":"save_summary","room":room,"ids":ids,"body":text]) { value,error in
+                        var result=value as? [String:Any] ?? [:]
+                        if let note=note {result["warning"]=note}
+                        replyHandler(result,error)
+                    }
+                }
+            }
+        case "cancel_summary":
+            organizer.cancel();replyHandler(["ok":true],nil)
+        case "forget_deepseek":
+            guard !organizer.busy else {replyHandler(["error":"请先完成当前整理。"],nil);return}
+            organizer.forget(window) { removed in replyHandler(["removed":removed],nil) }
         case "copy":
             guard let text=data["text"] as? String else {replyHandler(nil,"没有内容。");return}
             let clipboard=NSPasteboard.general
@@ -190,9 +224,10 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
             let panel=NSSavePanel()
             let stamp=DateFormatter()
             stamp.dateFormat="yyyyMMdd-HHmm"
-            panel.nameFieldStringValue="同桌-讨论-"+stamp.string(from:Date())+".txt"
-            panel.allowedContentTypes=[.plainText]
-            panel.title="导出已发布的消息"
+            let markdown=data["format"] as? String == "markdown"
+            panel.nameFieldStringValue=(markdown ? "同桌-纪要-" : "同桌-讨论-")+stamp.string(from:Date())+(markdown ? ".md" : ".txt")
+            panel.allowedContentTypes=[markdown ? (UTType(filenameExtension:"md") ?? .plainText) : .plainText]
+            panel.title=markdown ? "导出研讨纪要" : "导出已发布的消息"
             panel.message="导出文件是明文，请选择合适的本机位置。"
             panel.canCreateDirectories=true
             panel.directoryURL=FileManager.default.urls(for:.downloadsDirectory,in:.userDomainMask).first
@@ -209,7 +244,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
             replyHandler(["ok":true],nil)
             DispatchQueue.main.async { NSApp.terminate(nil) }
         case "update":
-            guard !busySaving else {replyHandler(["error":"请先完成导出。"],nil);return}
+            guard !busySaving,!organizer.busy else {replyHandler(["error":"请先完成整理或导出。"],nil);return}
             pipe.request(data) { result,error in
                 replyHandler(result,error)
                 if (result as? [String:Any])?["updating"] as? Bool == true {
@@ -217,7 +252,10 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
                     DispatchQueue.main.async { NSApp.terminate(nil) }
                 }
             }
-        case "sync","create","send","recipient","configure","policy","defaults","aside","cancel","retry","rename","pause","allow","pin","approve","block","delete","preferences","theme","archive","permissions","peer_mode","resume_peer":
+        case "sync","create","send","recipient","configure","policy","defaults","aside","cancel","retry",
+             "rename","pause","allow","pin","approve","block","delete","preferences","theme","archive",
+             "permissions","peer_mode","pure_mode","stops","codex_memory","gemini_memory",
+             "study","bookmark","find_messages","resume_peer","codex_login","codex_history","codex_projects":
             pipe.request(data,reply:replyHandler)
         default:
             replyHandler(["error":"同桌不支持这个操作。"],nil)
@@ -243,6 +281,9 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         let file=sub("讨论")
         file.addItem(withTitle:"新建讨论",action:#selector(createRoom),keyEquivalent:"n").target=self
         file.addItem(withTitle:"查找消息",action:#selector(searchRoom),keyEquivalent:"f").target=self
+        let searchAll=file.addItem(withTitle:"搜索所有讨论",action:#selector(searchDiscussions),keyEquivalent:"f")
+        searchAll.target=self
+        searchAll.keyEquivalentModifierMask=[.command,.shift]
         file.addItem(.separator())
         file.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
         let edit=sub("编辑")
@@ -262,6 +303,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         help.addItem(withTitle:"隐私与存储",action:#selector(showPrivacy),keyEquivalent:"").target=self
     }
     @objc private func createRoom(){web.evaluateJavaScript("if(!document.querySelector('dialog[open]')) document.querySelector('.new')?.click()")}
+    @objc private func searchDiscussions(){web.evaluateJavaScript("if(!document.querySelector('dialog[open]')) document.querySelector('#find-all')?.click()")}
     @objc private func searchRoom(){web.evaluateJavaScript("if(!document.querySelector('dialog[open]')){ if(document.querySelector('#search').hidden) document.querySelector('[data-action=search]').click();document.querySelector('#query').select();}")}
     @objc private func showPrivacy(){web.evaluateJavaScript("if(!document.querySelector('dialog[open]')) document.querySelector('[data-action=privacy]').click()")}
     @objc private func appSettings(){web.evaluateJavaScript("if(!document.querySelector('dialog[open]')) document.querySelector('[data-action=preferences]').click()")}
@@ -270,6 +312,92 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
     @objc private func zoomOut(){web.pageZoom=max(0.8,web.pageZoom-0.1)}
     @objc private func resetZoom(){web.pageZoom=1.0}
     #if DESK_TEST
+    // Exercise the same WebKit bridge as the installed app. The browser tests
+    // connect directly to Python, so they cannot catch missing native actions.
+    private func testRoomSettings() {
+        let script="""
+        const get=id=>document.getElementById(id);
+        const sample=document.createElement('div');
+        sample.className='msg-body';
+        sample.innerHTML=window.DeskMarkdown.render('## 结果\\n\\n|组别|数值|\\n|---|---|\\n|A|$x^2$|\\n\\n\\\\[\\\\frac{1}{3}\\\\]');
+        document.body.appendChild(sample);
+        if(!sample.querySelector('h2') || !sample.querySelector('td math msup') ||
+           !(sample.querySelector('.md-display mfrac')?.getBoundingClientRect().height>0))
+            throw Error('missing native Markdown or MathML');
+        sample.remove();
+        const change=(id,value)=>{
+            get(id).value=value;
+            get(id).dispatchEvent(new Event('change',{bubbles:true}));
+        };
+        const save=async percent=>{
+            document.querySelector('#room-editor .threshold input').value=percent;
+            document.querySelector('#modal [data-action=confirm]').click();
+            for(let i=0;get('modal').open && i<80;i++){
+                if(!get('modal-error').hidden)throw Error(get('modal-error').textContent);
+                await new Promise(resolve=>setTimeout(resolve,25));
+            }
+            if(get('modal').open || !get('local-dialogue-note').textContent.includes('每周 ≤ '+percent+'%'))
+                throw Error('stop condition not saved');
+        };
+        change('local-limit','custom');
+        get('room-rounds').value='';
+        document.querySelector('#room-editor [data-add-stop]').click();
+        await save('50');
+        document.querySelector('[data-action=edit-stops]').click();
+        // The edit action releases the UI's click guard in its next microtask.
+        await Promise.resolve();
+        if(get('room-rounds').value!=='' || document.querySelector('#room-editor .threshold input').value!=='50')
+            throw Error('quota-only setting not restored');
+        await save('45');
+        change('local-pure','no');
+        change('local-memory','yes');
+        change('local-gemini-memory','yes');
+        change('local-history','selected');
+        const options=()=>document.querySelectorAll('#room-projects input[type=checkbox]');
+        for(let i=0;!options().length && i<80;i++)await new Promise(resolve=>setTimeout(resolve,25));
+        if(options().length!==2 || options()[1].value!=='b')throw Error('missing test project');
+        options()[1].click();
+        document.querySelector('#modal [data-action=confirm]').click();
+        for(let i=0;get('modal').open && i<80;i++){
+            if(!get('modal-error').hidden)throw Error(get('modal-error').textContent);
+            await new Promise(resolve=>setTimeout(resolve,25));
+        }
+        if(get('modal').open || get('local-history').value!=='selected')throw Error('project scope not saved');
+        const snapshot=await window.webkit.messageHandlers.desk.postMessage({action:'sync'});
+        const room=snapshot.rooms.find(r=>r.title==='本机窗口验证');
+        const demo=snapshot.rooms.find(r=>r.title==='虚构整理测试');
+        if(!demo)throw Error('missing isolated digest fixture');
+        const desk=window.webkit.messageHandlers.desk;
+        const view=await desk.postMessage({action:'sync',room:demo.id,known:0});
+        const ids=[view.messages[0].id];
+        const wrong=await desk.postMessage({action:'deepseek',room:room.id,ids});
+        if(!wrong.error)throw Error('cross-room digest accepted');
+        const result=await desk.postMessage({action:'deepseek',room:demo.id,ids});
+        if(!result.saved)throw Error('failed native digest round-trip');
+        const probe=action=>window.webkit.messageHandlers.desk.postMessage({action,room:room.id});
+        if(!(await probe('study')).error?.includes('研讨状态')||!(await probe('bookmark')).error?.includes('摘记'))
+            throw Error('native workshop bridge missing');
+        get('study-open').click();
+        if(!get('study-topic')||!get('study-estimate').textContent.includes('11 次'))throw Error('native agenda form missing');
+        get('modal').close();
+        return room.peer_limit===0 && room.quota_stops['codex:10080']===45 &&
+            room.pure_mode===0 && room.codex_memory===1 && room.gemini_memory===1 &&
+            room.codex_history?.length===1 && room.codex_history[0]==='b';
+        """
+        web.callAsyncJavaScript(script,arguments:[:],in:nil,in:.page){[self] result in
+            guard case .success(let value)=result, value as? Bool == true else {
+                print("Native settings failed",result)
+                NSApp.terminate(nil)
+                return
+            }
+            print("Native settings saved")
+            testUpdate()
+        }
+    }
+    private func testUpdate(){
+        try? "ready".write(to:testRoot.appendingPathComponent("switching"),atomically:true,encoding:.utf8)
+        web.evaluateJavaScript("document.querySelector('#update').click()")
+    }
     private func checkRestart(_ remaining:Int=30) {
         let status="""
         JSON.stringify(['#app-version','#locked-info','#room-title','#toast','#local-text'].map(id=>document.querySelector(id).textContent)
@@ -314,6 +442,13 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         let script="""
         if (document.querySelector('#shell').hidden) throw Error('native offline')
         document.querySelector('.new').click();
+        if (document.querySelector('#modal .model-head [data-help]')) throw Error('unexpected model tooltip');
+        const helpButton=document.querySelector('#modal [data-help="peer"]');
+        helpButton.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
+        const helpText=document.querySelector('#modal [role="tooltip"]');
+        if (!helpText?.textContent.includes('助手接话') || !helpText.offsetWidth) throw Error('missing tooltip');
+        helpButton.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,pointerType:'mouse'}));
+        if (document.querySelector('#setting-tooltip')) throw Error('stale tooltip');
         document.querySelector('#new-title').value='本机窗口验证';
         document.querySelector('#opening-recipient').value='gemini';
         setTimeout(()=>document.querySelector('[data-action=confirm]').click(),20);
@@ -324,8 +459,11 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         DispatchQueue.main.asyncAfter(deadline:.now()+0.7){[self] in
             web.evaluateJavaScript("document.querySelector('#room-title').textContent==='本机窗口验证' && document.querySelector('#default-recipient').value==='gemini' && document.querySelectorAll('#people .person').length===3 && document.querySelectorAll('#thoughts .reason-pane').length===2 && document.querySelectorAll('.panel-tabs button').length===4 && !!document.querySelector('#stats')"){[self] result,error in
                 print("Native create",result ?? "none",error?.localizedDescription ?? "")
-                try? "ready".write(to:testRoot.appendingPathComponent("switching"),atomically:true,encoding:.utf8)
-                web.evaluateJavaScript("document.querySelector('#update').click()")
+                if Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String == "2.7" {
+                    testUpdate()
+                } else {
+                    testRoomSettings()
+                }
             }
         }
     }

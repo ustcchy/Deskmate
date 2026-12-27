@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
@@ -79,6 +80,7 @@ class ActivityTest(unittest.TestCase):
         return self.st.snapshot(self.room)['turns'][index]
 
     def test_public_codex_activity_and_missing_usage(self):
+        self.st.control(self.room,'pure_mode',False)
         job=self.st.claim('codex')
         s=self.feed(job,{'type':'thread.started'},{'type':'turn.started'},
             {'type':'item.completed','item':{'id':'item_0','type':'reasoning','text':'公开摘要'}},
@@ -164,9 +166,10 @@ class ActivityTest(unittest.TestCase):
     def test_success_does_not_wait_for_a_stalled_pipe(self):
         from clients import Clients
         job=self.st.claim('gemini')
-        event=dict(event='result',result=dict(status='SUCCESS',response='答案',usage=dict(input_tokens=2,output_tokens=3)))
+        event=dict(event='result',result=dict(status='SUCCESS',response='答案',
+                         conversation_id=str(uuid.uuid4()),usage=dict(input_tokens=2,output_tokens=3)))
         echo=[sys.executable,'-I','-c','import sys,time;sys.stdin.readline();print('+repr(json.dumps(event))+',flush=True);time.sleep(20)']
-        clients=Clients()
+        clients=Clients(self.st)
         self.addCleanup(clients.close)
         with patch('clients.gemini_command',return_value=echo):
             start=time.monotonic()

@@ -1,0 +1,75 @@
+/* Shared typography for the main conversation and the narrow reply panel. */
+.msg-body{display:flow-root;min-width:0;max-width:100%;word-break:normal}
+.msg-body :is(p,ul,ol,blockquote,.md-table,.md-code,.md-display){margin:.78em 0}
+.msg-body :is(h1,h2,h3,h4,h5,h6){
+  margin:1.32em 0 .52em;line-height:1.45;font-weight:660;letter-spacing:0;
+  color:var(--ink);overflow:visible;white-space:normal;text-wrap:pretty
+}
+.msg-body h1{font-size:1.4em}
+.msg-body h2{font-size:1.25em}
+.msg-body h3{font-size:1.12em}
+.msg-body :is(h4,h5,h6){font-size:1em}
+.msg-body strong{font-weight:650}
+.msg-body :is(h1,h2,h3,h4,h5,h6) strong{font-weight:inherit}
+.msg-body em{font-synthesis:style}
+.msg-body s{color:var(--dim)}
+.msg-body hr{height:1px;border:0;background:var(--edge);margin:1.35em 0}
+.msg-body hr+:is(h1,h2,h3,h4){margin-top:.8em}
+.msg-body :is(ol,ul){padding-inline-start:1.62em}
+.msg-body ul{list-style-type:disc}
+.msg-body li{padding-inline-start:.15em;margin:.31em 0}
+.msg-body li::marker{color:var(--brandInk);font-weight:590;font-variant-numeric:tabular-nums}
+.msg-body li :is(ul,ol,p){margin:.28em 0}
+.msg-body li ul{list-style-type:circle}
+.msg-body blockquote{
+  border-inline-start:3px solid var(--brand);padding:.48em 1em;
+  color:var(--normal);background:var(--sub);border-radius:0 8px 8px 0
+}
+.msg-body a{font-weight:510;text-decoration-thickness:1px;text-decoration-color:var(--soft)}
+.msg-body a:hover{text-decoration-color:currentColor}
+.msg-body a[data-host]::after{
+  content:" ↗ " attr(data-host);font-size:.79em;color:var(--dim);font-weight:450;letter-spacing:0
+}
+.msg-body .md-plain{white-space:pre-wrap}
+.msg-body code{
+  padding:.13em .35em;background:var(--hover);border-radius:5px;letter-spacing:0;
+  font:.88em/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:break-spaces
+}
+.msg-body .md-code,.msg-body .md-table{max-width:100%;border:1px solid var(--edge);border-radius:10px;overflow:hidden}
+.md-code{background:var(--sub)}
+.md-code .md-lang{padding:6px 14px;color:var(--dim);font:550 12px/1.55 ui-monospace,monospace;border-bottom:1px solid var(--line)}
+.msg-body pre{margin:0;padding:12px 14px;overflow:auto;font-size:1em;tab-size:4}
+.msg-body pre code{display:block;padding:0;white-space:pre;background:none;color:var(--ink);line-height:1.65}
+.msg-body .md-table{overflow-x:auto;background:var(--paper);color:var(--ink)}
+.md-table table{border-collapse:separate;border-spacing:0;width:100%;font-size:.94em;line-height:1.58;letter-spacing:0;font-variant-numeric:tabular-nums}
+.md-table :is(th,td){text-align:start;vertical-align:top;padding:.6em .84em;min-width:5.6em}
+.md-table th{font-weight:620;background:var(--sub);color:var(--normal)}
+.md-table td{border-top:1px solid var(--line)}
+.md-table tr>:not(:first-child){border-inline-start:1px solid var(--line)}
+.md-table .md-left{text-align:left}
+.md-table .md-center{text-align:center}
+.md-table .md-right{text-align:right}
+.md-table tbody tr:hover{background:var(--sub)}
+.md-table :is(th,td) code{font-size:.92em}
+.msg-body :is(.md-table,pre,.md-math){overscroll-behavior-x:contain;text-wrap:wrap}
+.msg-body :is(.md-table,pre):focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+
+/* KaTeX emits native MathML. Use macOS math fonts without a web font request. */
+.md-math{
+  display:inline-block;vertical-align:middle;line-height:1.25;max-width:100%;
+  overflow-x:auto;overflow-y:hidden;letter-spacing:0;padding:.12em .06em
+}
+.md-math .katex{display:block;width:max-content;margin-inline:auto}
+.md-math math{
+  font-family:"STIX Two Math","Cambria Math",math;font-size:1.12em;
+  white-space:nowrap;overflow-wrap:normal;font-weight:400
+}
+.md-math.md-display{display:block;padding:.42em .2em;line-height:1.45}
+.md-display math{font-size:1.22em}
+.md-math mark{display:block;min-width:max-content}
+.md-math annotation{display:none}
+.md-math menclose[notation=box]{border:1px solid currentColor;padding:.13em .26em}
+.md-math mtable[columnalign="right left"] mtd:nth-child(odd){text-align:right}
+.md-math mtable[columnalign="right left"] mtd:nth-child(even){text-align:left}
+.msg-body>:first-child,.msg-body :is(li,blockquote)>:first-child{margin-top:0}
+.msg-body>:last-child,.msg-body :is(li,blockquote)>:last-child{margin-bottom:0}

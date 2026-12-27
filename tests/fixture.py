@@ -8,7 +8,36 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from store import Store,DeskError
 from turns import Runner
 from desktop import serve
+import codex_history
 from agents import catalog,Stream,split_answer
+
+MARKDOWN=r"""## 两组实验的差异
+
+按**「相同样本」**比较两种设置，重点看**平均误差**和波动。每组的样本数为 $n=128$，误差记作 \(e_i\)。
+
+| 实验组 | 平均误差 | 变化 | 说明 |
+| :--- | ---: | ---: | :--- |
+| 基线 | 0.084 | — | 默认配置 |
+| 调整后 | **0.061** | −27.4% | 固定种子 |
+
+### 计算方式
+
+\[
+\operatorname{RMSE}=\sqrt{\frac{1}{n}\sum_{i=1}^{n} e_i^2}
+\]
+
+1. 固定数据划分，保留 `seed`。
+2. 分别记录两种结果。
+   - 计算置信区间。
+   - 比较最差的一组。
+
+> 这只是演示数据。详见[实验说明](https://example.org/notes)。
+
+```python
+value = "**literal** $x$ <b>"
+```
+
+$$\begin{pmatrix}a&b\\c&d\end{pmatrix}$$"""
 
 reset=int(time.time()+3600)*1000
 reads={'codex':0,'gemini':0}
@@ -23,7 +52,7 @@ def fake(job,report,stop):
     stream=Stream(job,report)
     def emit(**kw):
         stream.line(json.dumps(kw))
-    if job['role']=='codex':
+    if stream.role=='codex':
         emit(type='thread.started')
         emit(type='turn.started')
     else:
@@ -32,14 +61,16 @@ def fake(job,report,stop):
     if stop.wait(.25):raise DeskError('已停止。')
     if job['question']:
         summary,text='这是侧边摘要。','侧边测试回复。只有你与这位助手可以接续这段对话。'
-    elif job['role']=='codex':
+    elif stream.role=='codex':
         summary='先限定评估的对象和时间范围，再比较不同方案。'
         text='建议先明确**主要指标**，再固定测试样本。这样就能比较不同方案在同一批输入上的差异。'
     else:
         summary='检视平均值能否反映所有样本的表现。'
         text='我会补充各组的结果和置信区间，检查少数样本是否影响整体判断。'
     answer='摘要：'+summary+'\n'+text
-    if job.get('peer'):
+    if job['context'].get('mentions'):
+        answer='摘要：已合并预算限制。\n预算控制在一万元以内。'
+    elif job.get('peer'):
         last=job['context']['public'][-1]['body']
         if last=='X 落在中心，轮到 Codex。':
             answer='[[REPLY]]\nO 落在左上角。@gemini 轮到你了。'
@@ -49,24 +80,48 @@ def fake(job,report,stop):
             answer='[[PASS]]'
     elif '演示井字棋' in job['context']['public'][-1]['body']:
         answer='摘要：先手。\nX 落在中心，轮到 Codex。'
-    if job['role']=='codex':
+    elif '演示中途插话' in job['context']['public'][-1]['body']:
+        stop.changed.wait(4)
+        answer='本轮完整方案'
+    if job.get('study'):
+        phase=job['study']['phase']
+        answer={'plan':'问题 1：如何设置对照？\n问题 2：怎样报告误差？\n问题 3：如何验证重复性？',
+            'explore':'建议先固定样本，再随机安排运行顺序。用[实验记录](https://example.org/evaluation)对齐每次运行的输入。\n\n小结：先保证对照可比。\n未决：需要多少次重复？',
+            'check':'需区分样本方差与运行方差。参考[同一记录](https://example.org/evaluation)，用独立重复估计后者。\n\n小结：分别报告两类误差。',
+            'report':'## 结论与建议\n\n建议用配对样本、随机顺序和独立重复进行评测。\n\n## 仍有分歧\n\n重复次数取决于实际方差。'}.get(phase,'小结：先做预实验，再决定正式样本量。')
+        if phase=='report':
+            seq=job['study']['record'][0]['seq']
+            answer+=f' 见先前的调研 [#{seq}]。\n\n未决：如何确定最小重复次数？'
+            if job['study']['topic']=='研讨补充测试':
+                answer+=f'\n\n无效 [#999999] 或行内代码 `[#{seq}]`'
+        if job['study']['topic']=='研讨补充测试' and not job['study']['supplements']:
+            answer='资料不足。\n**需要用户补充：** 请指定对照版本。'
+    if job['pure_mode']:
+        answer=split_answer(answer)[1].removeprefix('[[REPLY]]\n')
+        if not job['peer'] and not job['question'] and '演示纯净长回复' in job['context']['public'][-1]['body']:
+            answer='摘要：这是正文第一行。\n'+('分段测试内容。'*2500)+'\n原文结尾'
+    if job['context']['public'][-1]['body']=='@codex 演示 Markdown':
+        answer=MARKDOWN
+    if stream.role=='codex':
         emit(type='item.completed',item=dict(type='agent_message',phase='commentary',text='我先检查评估用的样本和指标是否一致。'))
     else:
         emit(event='step_update',step_update=dict(step_index=1,step_type='agent_response',state='ACTIVE',
              text_delta=answer,usage=dict(input_tokens=1000,output_tokens=30,thinking_tokens=10)))
     stop.wait(.45 if job['role']=='codex' else .58)
-    if job['role']=='codex':
+    if stream.role=='codex':
         emit(type='item.completed',item=dict(type='agent_message',text=answer))
         emit(type='turn.completed',usage=dict(input_tokens=2000,output_tokens=300,cached_input_tokens=1100,reasoning_output_tokens=125))
     else:
         emit(event='step_update',step_update=dict(step_index=1,step_type='agent_response',state='DONE'))
         emit(event='result',result=dict(status='SUCCESS',response=answer,
              usage=dict(input_tokens=1000,output_tokens=150,cache_read_tokens=800,thinking_tokens=50,total_tokens=1150)))
-    return split_answer(stream.output)
+    return split_answer(stream.output,job['pure_mode'])
 
 if __name__=='__main__':
     root=Path(sys.argv[1])
     assert root.name.startswith('web-')
+    codex_history.projects=lambda:[dict(id='a',name='示例项目'),dict(id='b',name='第二个项目'),
+                                   dict(id='c',name='<测试 & 转义>')]
     store=Store(root)
     runner=Runner(store,invoke=fake,read_quota=fake_quota)
     try:

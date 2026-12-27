@@ -4,10 +4,12 @@ set -euo pipefail
 umask 077
 src="${0:A:h}"
 version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$src/Info.plist")"
-release="${src:h}/dist/同桌 $version.app"
-out="${1:-$release}"
-out="${out:a}"
-if [[ -e "$out" || -L "$out" || ( "$out" == "$release" && -e "${out:h}/.releases/$version" ) ]]; then
+if (( $# )); then
+  out="${1:a}"
+else
+  out="$(/usr/bin/python3 -I "$src/releases.py" target)"
+fi
+if [[ -e "$out" || -L "$out" || ( $# == 0 && -e "${out:h}/.releases/$version" ) ]]; then
   print -u2 "同桌不会覆盖已有的应用。请指定另一个输出路径。"
   exit 1
 fi
@@ -19,13 +21,15 @@ app="$base/同桌.app"
 res="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$res/app/web" "$base/Desk.iconset" "$cache" "${out:h}"
 arch_flags=(-swift-version 5 -target arm64-apple-macosx13.0 -module-cache-path "$cache")
-/usr/bin/xcrun swiftc $arch_flags -parse-as-library -O "$src/main.swift" -o "$app/Contents/MacOS/Tongzhuo"
+/usr/bin/xcrun swiftc $arch_flags -parse-as-library -O "$src/main.swift" "$src/DeepSeek.swift" -o "$app/Contents/MacOS/Tongzhuo"
 /usr/bin/xcrun swiftc $arch_flags "$src/icon.swift" -o "$base/MakeIcon"
 "$base/MakeIcon" "$base/Desk.iconset"
 /usr/bin/iconutil -c icns "$base/Desk.iconset" -o "$res/Desk.icns"
 /bin/cp "$src/Info.plist" "$app/Contents/Info.plist"
-/bin/cp "$src"/{desk,bridge,store,desktop,agents,clients,quota,turns,setup_local,releases}.py "$res/app/"
-/bin/cp "$src"/web/{app.js,style.css,index.html,brand.svg} "$res/app/web/"
+/bin/cp "$src"/{desk,bridge,store,desktop,agents,clients,recall,codex_history,gemini_recall,research,quota,turns,setup_local,releases}.py "$res/app/"
+/bin/cp "$src"/web/{app.js,workshop.js,workshop.css,style.css,index.html,brand.svg,markdown.js,markdown.css} "$res/app/web/"
+mkdir "$res/app/web/vendor"
+/bin/cp "$src"/web/vendor/{markdown-it,katex}.{min.js,LICENSE.txt} "$res/app/web/vendor/"
 agy="${src:h}/.runtime/agy"
 if [[ ! -x "$agy" ]]; then
   print -u2 '请先运行 /usr/bin/python3 -I tools/get_official.py'
@@ -42,7 +46,7 @@ if [[ -d "$app" ]]; then
   print -u2 "构建时目标路径发生了变化，未登记此版本。"
   exit 1
 fi
-if [[ "$out" == "$release" ]]; then
+if (( $# == 0 )); then
   /usr/bin/python3 -I "$src/releases.py" register
 fi
 print "同桌已构建　$out"

@@ -92,8 +92,10 @@ class Discussion(unittest.TestCase):
             post=self.messages()[-1]
             self.assertEqual(post['target'],expected)
             self.assertEqual(post['body'],text)
-            turns=[x['role'] for x in self.req('sync')['turns'] if x['origin']==post['id']]
-            self.assertEqual(turns,['codex','gemini'] if expected=='both' else [expected])
+            turns=[x['role'] for x in self.req('sync')['turns'] if x['origin']==post['id']
+                   or any(m['id']==post['id'] for m in x.get('mentions',[]))]
+            self.assertCountEqual(turns,['codex','gemini'] if expected=='both' else [expected])
+        self.assertEqual(len(self.req('sync')['turns']),2)
         self.req('defaults')
         self.assertEqual(self.req('sync')['default_recipient'],'gemini')
         for value in ('me','all','',True,None):
@@ -128,14 +130,14 @@ class Discussion(unittest.TestCase):
         data=Store(folder).snapshot()
         self.assertEqual((data['default_recipient'],data['future']),('codex',3))
 
-    def test_one_trigger_per_user_post_and_frozen_context(self):
+    def test_no_duplicate_nonce_and_late_recipient_sees_new_public_reply(self):
         self.req('peer_mode',value='off')
         self.req('policy',value=dict(mode='room'))
         for _ in range(3):self.req('send',body='@all hello',nonce='same')
         c=self.finish('codex','先返回的回复')
         g=self.finish('gemini')
-        self.assertEqual(c['context'],g['context'])
-        self.assertNotIn('先返回',str(g['context']))
+        self.assertEqual(c['context']['public'],g['context']['public'][:-1])
+        self.assertEqual(g['context']['public'][-1],dict(sender='codex',body='先返回的回复'))
         self.assertEqual(len(self.messages()),3)
         for role in PROFILES:self.assertIsNone(self.st.claim(role))
         self.req('send',body='@gemini 再说说')
@@ -209,12 +211,16 @@ class Discussion(unittest.TestCase):
         self.req('send',body='@all one')
         self.assertTrue(self.meta()['finishing_round'])
         self.req('send',body='@all two')
-        self.finish('codex')
-        self.finish('gemini')
-        self.finish('codex')
-        self.finish('gemini')
+        for role in ('codex','gemini'):
+            job=self.finish(role)
+            self.assertEqual([m['body'] for m in job['context']['public'] if m.get('requested')],
+                             ['@all one','@all two'])
         self.assertFalse(self.meta()['finishing_round'])
-        self.assertEqual([m['status'] for m in self.messages()[2:]],['sent','sent','pending','pending'])
+        self.assertEqual([m['status'] for m in self.messages()[2:]],['sent','sent'])
+        self.req('send',body='@all 下一轮')
+        for role in ('codex','gemini'):
+            self.finish(role)
+        self.assertEqual([m['status'] for m in self.messages()[-2:]],['pending','pending'])
         self.req('policy',value=dict(mode='rounds',amount=1))
         self.req('send',body='@codex three')
         job=self.st.claim('codex')
@@ -277,6 +283,7 @@ class Discussion(unittest.TestCase):
         self.assertEqual({t['summary'] for t in self.req('sync')['turns']},{'公开摘要'})
 
     def test_streams_real_pipes_and_no_hidden_events(self):
+        self.req('pure_mode',value=False)
         self.req('send',body='@all')
         for role in PROFILES:
             job=self.st.claim(role)
