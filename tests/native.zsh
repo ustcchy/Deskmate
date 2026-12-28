@@ -29,8 +29,8 @@ bundle="$app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources/app/web"
 sed 's/local.tongzhuo.Desk/local.tongzhuo.LocalTest/g;s/同桌<\//同桌测试<\//g' "$src/Info.plist" > "$bundle/Info.plist"
 /usr/bin/xcrun swiftc -swift-version 5 -target arm64-apple-macosx13.0 -parse-as-library -D DESK_TEST -module-cache-path "$cache" "$src/main.swift" "$src/DeepSeek.swift" -o "$bundle/MacOS/Tongzhuo"
-cp "$src"/{desk,store,desktop,bridge,turns,agents,clients,recall,codex_history,gemini_recall,research,quota,releases}.py "$bundle/Resources/app/"
-cp "$src"/web/{app.js,workshop.js,workshop.css,style.css,index.html,brand.svg,markdown.js,markdown.css} "$bundle/Resources/app/web/"
+cp "$src"/{desk,store,desktop,bridge,turns,agents,clients,recall,codex_history,gemini_recall,research,seminar,seminar_protocol,seminar_history,quota,releases}.py "$bundle/Resources/app/"
+cp "$src"/web/{app.js,seminar.js,seminar.css,workshop.js,workshop.css,style.css,index.html,brand.svg,markdown.js,markdown.css} "$bundle/Resources/app/web/"
 mkdir "$bundle/Resources/app/web/vendor"
 cp "$src"/web/vendor/{markdown-it,katex}.{min.js,LICENSE.txt} "$bundle/Resources/app/web/vendor/"
 if [[ "${1:-}" == --from-2.7 ]]; then
@@ -50,7 +50,7 @@ if [[ "${1:-}" == --from-2.7 ]]; then
   for module in desk store desktop bridge turns agents clients recall gemini_recall quota releases; do
     git -C "$base" show "v2.7:src/$module.py" > "$bundle/Resources/app/$module.py"
   done
-elif [[ "${1:-}" == --from-3.0.3 || "${1:-}" == --from-3.2 ]]; then
+elif [[ "${1:-}" == --from-3.0.3 || "${1:-}" == --from-3.2 || "${1:-}" == --from-4.0 ]]; then
   # Use the tagged version’s own schema, WebKit bridge and upgrade path.
   next="$version"
   new="$app"
@@ -61,9 +61,21 @@ elif [[ "${1:-}" == --from-3.0.3 || "${1:-}" == --from-3.2 ]]; then
   git -C "$base" archive "v$version" src | tar -xf - -C "$state"
   old="$state/src"
   sed 's/local.tongzhuo.Desk/local.tongzhuo.LocalTest/g;s/同桌<\//同桌测试<\//g' "$old/Info.plist" > "$bundle/Info.plist"
-  /usr/bin/xcrun swiftc -swift-version 5 -target arm64-apple-macosx13.0 -parse-as-library -D DESK_TEST -module-cache-path "$cache" "$old/main.swift" -o "$bundle/MacOS/Tongzhuo"
+  extra=()
+  if [[ -f "$old/DeepSeek.swift" ]]; then
+    extra+=("$old/DeepSeek.swift")
+  fi
+  /usr/bin/xcrun swiftc -swift-version 5 -target arm64-apple-macosx13.0 -parse-as-library -D DESK_TEST -module-cache-path "$cache" "$old/main.swift" $extra -o "$bundle/MacOS/Tongzhuo"
   cp "$old"/*.py "$bundle/Resources/app/"
   cp -R "$old/web" "$bundle/Resources/app/"
+  if [[ "$version" == 4.0 ]]; then
+    /usr/bin/python3 -IB - "$old" "$state/db" <<'BASELINE'
+import sys
+sys.path.insert(0,sys.argv[1])
+from store import Store
+Store(sys.argv[2]).create('虚构整理测试',body='仅供旧版原生迁移。')
+BASELINE
+  fi
 else
   # A public post in a relay-only test room lets WebKit exercise the native digest round-trip.
   /usr/bin/python3 -IB - "$src" "$state/db" <<'PYTEST'

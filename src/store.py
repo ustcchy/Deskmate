@@ -276,6 +276,8 @@ class Store:
             db.execute("CREATE INDEX IF NOT EXISTS turns_room_state ON turns(room,state,peer)")
             from research import Workshop
             self.research=Workshop(self,db)
+            from seminar import Seminar
+            self.seminar=Seminar(self,db)
         self.path.chmod(0o600)
 
     @contextlib.contextmanager
@@ -439,6 +441,8 @@ class Store:
 
     def _configure(self,db,rid,profiles):
         check_open(get_room(db,rid))
+        if self.seminar.exists(db,rid):
+            raise DeskError('请在研讨模式管理本场。')
         current=self._profiles(db,rid)
         if twin_provider(current)!=twin_provider(profiles) and (current or db.execute(
                 'SELECT 1 FROM participants WHERE room=?',(rid,)).fetchone()):
@@ -487,6 +491,8 @@ class Store:
 
     @staticmethod
     def _require_relay(db,rid):
+        if db.execute('SELECT 1 FROM seminars WHERE room=?',(rid,)).fetchone():
+            raise DeskError('研讨仅能在同桌内参与。')
         if twin_provider(Store._profiles(db,rid)):
             raise DeskError('同类双助手讨论只能在同桌内参与。')
 
@@ -535,7 +541,7 @@ class Store:
     def send(self,rid,sender,body,target,nonce=None,trigger=False):
         with self.db(True) as db:
             rid=normalize(rid)
-            if sender in PEER:
+            if sender in PEER or self.seminar.exists(db,rid):
                 self._require_relay(db,rid)
             if trigger and sender=='me':
                 target=self._route(db,rid,body)
@@ -548,6 +554,9 @@ class Store:
         with self.db(True) as db:
             r=get_room(db,rid)
             rid=r['id']
+            meeting=self.seminar.exists(db,rid)
+            if meeting and op not in ('archive','pin','rename','delete'):
+                raise DeskError('请在研讨模式调整本场。')
             if op=='policy':
                 check_open(r)
                 self._policy(db,rid,value)
@@ -556,6 +565,8 @@ class Store:
                     raise DeskError('请选择归档或恢复。')
                 db.execute('UPDATE rooms SET archived=? WHERE id=?',(value,rid))
                 if value:
+                    if meeting:
+                        self.seminar.stop(db,rid)
                     self.research.pause(db,rid,'讨论已归档。')
                     self._cancel_peers(db,rid)
             elif op=='peer_mode':
@@ -634,15 +645,21 @@ class Store:
             elif op=='delete':
                 if value!=r['title']:
                     raise DeskError('名称未匹配，未删除。')
+                if meeting and db.execute("""SELECT 1 FROM seminars WHERE room=? AND
+                           (state='live' OR EXISTS (SELECT 1 FROM turns WHERE room=? AND state='queued'))""",
+                           (rid,rid)).fetchone():
+                    raise DeskError('请先停止本场研讨。')
                 if db.execute("""SELECT 1 FROM turns WHERE room=? AND state='running'""",(rid,)).fetchone():
                     raise DeskError('请先停止正在运行的回复，再删除讨论和工作文件。')
                 folders=[a[0] for a in db.execute('SELECT folder FROM workspaces WHERE room=?',(rid,))]
                 twin=twin_provider(self._profiles(db,rid))
-                sessions=db.execute("""SELECT DISTINCT t.role,h.native FROM session_history h
+                sessions=db.execute("""SELECT DISTINCT t.role,h.native,a.profile FROM session_history h
                     JOIN attempts a ON a.id=h.attempt JOIN turns t ON t.id=a.turn WHERE t.room=?""",(rid,)).fetchall()
+                db.execute("UPDATE seminar_preferences SET chat=NULL WHERE chat=?",(rid,))
+                db.execute("UPDATE seminar_preferences SET seminar=NULL WHERE seminar=?",(rid,))
                 db.execute('DELETE FROM rooms WHERE id=?',(rid,))
                 self.progress_versions.pop(rid,None)
-                return folders,[(twin or role,sid) for role,sid in sessions]
+                return folders,[(json.loads(p).get('provider',twin or role),sid) for role,sid,p in sessions]
             else:
                 raise DeskError('不支持这个操作。')
             self.touch(db,rid,op in ('approve','block'))
@@ -657,7 +674,8 @@ class Store:
         with self.db() as db:
             results=db.execute("""SELECT m.id,m.room,m.sender,m.seq,m.released,m.body,b.category,b.note
                 FROM messages m LEFT JOIN bookmarks b ON b.message=m.id
-                WHERE m.status='sent' AND (?=0 OR b.message IS NOT NULL)
+                WHERE m.status='sent' AND NOT EXISTS (SELECT 1 FROM seminars s WHERE s.room=m.room)
+                AND (?=0 OR b.message IS NOT NULL)
                 AND (instr(lower(m.body),lower(?)) OR instr(lower(b.note),lower(?))
                      OR instr(b.category,?))
                 ORDER BY m.released DESC,m.id DESC LIMIT 51""",(only_marks,query,query,query))
@@ -678,6 +696,7 @@ class Store:
               SELECT r.id,r.title,r.created,r.updated,r.paused,r.free_posts,r.free_until,r.version,
                 r.pinned,r.seq,r.policy,r.rounds,r.epoch,r.seat_recipient,r.archived,r.search,r.commands,r.peer_mode,r.peer_count,
                 r.codex_memory,r.gemini_memory,r.pure_mode,r.peer_limit,r.quota_stops,r.codex_history,
+                (SELECT state FROM seminars s WHERE s.room=r.id) AS seminar_state,
                 (SELECT count(*) FROM messages m WHERE m.room=r.id) AS total,
                 (SELECT state FROM studies s WHERE s.room=r.id ORDER BY id DESC LIMIT 1) AS study_state,
                 EXISTS(SELECT 1 FROM turns t WHERE t.room=r.id AND t.state IN ('queued','running')) AS working,
@@ -689,6 +708,7 @@ class Store:
             """)]
             prefs=db.execute('SELECT * FROM preferences WHERE id=1').fetchone()
             data={'rooms':rooms,'now':now(),'future':prefs['future'],'default_recipient':prefs['recipient']}
+            data['seminarPreferences']=self.seminar.preferences(db)
             data['defaults']=dict(profiles=json.loads(prefs['profiles']) if prefs['profiles'] else None,
                                   peer_mode=prefs['peer_mode'],peer_limit=prefs['peer_limit'],
                                   quota_stops=json.loads(prefs['quota_stops']),
@@ -719,6 +739,8 @@ class Store:
                          FROM turns t JOIN attempts a ON t.id=a.turn
                          WHERE t.room=? AND t.state='running' AND a.ended IS NULL""",(selected,))]
                 elif meta['version']!=known:
+                    if meta['seminar_state']:
+                        data['seminar']=self.seminar.view(db,selected)
                     data['studies']=self.research.view(db,selected)
                     data['bookmarks']=self.research.bookmarks(db,selected)
                     data['summaries']=self.research.summaries(db,selected)
@@ -727,7 +749,7 @@ class Store:
                                   error,created,updated FROM turns WHERE room=? ORDER BY id""",(selected,))]
                     by_id={t['id']:t for t in data['turns']}
                     for m in db.execute("""SELECT x.* FROM turn_mentions x JOIN messages m ON m.id=x.message
-                                        WHERE m.room=? AND m.status='sent' ORDER BY m.seq""",(selected,)):
+                                        WHERE m.room=? AND m.status IN ('sent','brief') ORDER BY m.id""",(selected,)):
                         by_id[m['turn']].setdefault('mentions',[]).append(dict(id=m['message'],delivery=m['delivery']))
                     for a in db.execute("""SELECT a.* FROM attempts a JOIN turns t ON t.id=a.turn
                                         WHERE t.room=? ORDER BY a.id""",(selected,)):
@@ -841,7 +863,7 @@ class Store:
                                 (t.room!=? OR t.role!=? OR (t.question IS NOT NULL)!=? OR a.codex_memory!=?
                                  OR a.gemini_memory!=? OR a.codex_history!=?) LIMIT 1""",
                              (native,job['room'],job['role'],job['question'] is not None,job['codex_memory'],
-                              job['gemini_memory'],job['codex_history'])).fetchone()
+                              job['gemini_memory'],job.get('history_key',job['codex_history']))).fetchone()
             if other:
                 raise DeskError('客户端会话已分配给其他参与者或对话，已停止。')
             db.execute("""INSERT INTO session_history VALUES(?,?,?)
@@ -861,9 +883,11 @@ class Store:
         who=twin_provider(Store._profiles(db,rid)) or who
         return who=='codex' and bool(codex),who=='gemini' and bool(gemini),bool(pure),history if who=='codex' else 'off'
 
-    def history_allowed(self,job):
+    def history_allowed(self,job,source='codex'):
         """A settings change can revoke further lookups even during a running turn."""
-        if provider(job)!='codex' or job['codex_history']=='off':
+        if job.get('seminar'):
+            return self.seminar.history_allowed(job,source)
+        if source!='codex' or provider(job)!='codex' or job['codex_history']=='off':
             return False
         with self.db() as db:
             return bool(db.execute("""SELECT 1 FROM attempts a JOIN turns t ON a.turn=t.id
@@ -905,6 +929,8 @@ class Store:
 
     def pending_mentions(self,job):
         with self.db() as db:
+            if job.get('seminar'):
+                return self.seminar.pending(db,job)
             return [dict(m) for m in db.execute("""SELECT m.id,m.sender,m.body FROM turn_mentions x
                 JOIN messages m ON m.id=x.message JOIN attempts a ON a.turn=x.turn
                 WHERE x.turn=? AND a.id=? AND a.ended IS NULL AND m.room=? AND m.status='sent'
@@ -915,6 +941,8 @@ class Store:
         if job['question'] is not None:
             return job
         with self.db(True) as db:
+            if job.get('seminar'):
+                return self.seminar.before_prompt(db,job)
             row=db.execute("""SELECT t.peer,r.seq FROM turns t JOIN attempts a ON a.turn=t.id
                               JOIN rooms r ON r.id=t.room WHERE t.id=? AND a.id=? AND a.ended IS NULL""",
                            (job['id'],job['attempt'])).fetchone()
@@ -950,6 +978,8 @@ class Store:
                 raise DeskError('这轮请求已停止。')
             db.executemany("""UPDATE turn_mentions SET delivery=? WHERE turn=? AND message=?
                               AND delivery='pending'""",[(delivery,job['id'],m['id']) for m in messages])
+            if job.get('seminar') and delivery=='steer':
+                self.seminar.accept(db,job,messages)
             if delivery=='waiting':
                 # Preserve order if a later mention arrived while turn/steer was in flight.
                 db.execute("UPDATE turn_mentions SET delivery='waiting' WHERE turn=? AND delivery='pending'",
@@ -1118,6 +1148,8 @@ class Store:
             row=db.execute('SELECT * FROM turns WHERE room=? AND id=?',(rid,tid)).fetchone()
             if not row:
                 raise DeskError('请求已不存在。')
+            if self.seminar.exists(db,room['id']):
+                raise DeskError('请在研讨模式操作。')
             if db.execute('SELECT 1 FROM study_steps WHERE turn=?',(tid,)).fetchone():
                 if retry:
                     raise DeskError('请在联合研讨中继续，避免重复发言。')
@@ -1149,6 +1181,7 @@ class Store:
     def interrupt_turns(self):
         # Never silently replay a possibly billable request after a crash or normal quit.
         with self.db(True) as db:
+            self.seminar.interrupt(db)
             db.execute("""UPDATE studies SET state='paused',note='上次研讨中断，确认后可继续。'
                         WHERE state='active' AND id IN (SELECT s.study FROM study_steps s JOIN turns t
                         ON s.turn=t.id WHERE t.state IN ('queued','running'))""")
@@ -1178,6 +1211,8 @@ class Store:
             if not row:
                 return
             rid=row['room']
+            if who not in PEER:
+                return self.seminar.claim(db,row)
             twin=twin_provider(self._profiles(db,rid))
             study=self.research.context(db,row['id'])
             if study:
@@ -1359,6 +1394,8 @@ class Store:
             if not t:
                 return
             rid=t['room']
+            if job.get('seminar'):
+                return self.seminar.finish(db,t,job,body,error,disconnected)
             if disconnected and self.research.retry_disconnect(db,job,t,error):
                 return 'retry'
             # A Codex review may have decided to pass just as the user addressed it.

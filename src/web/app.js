@@ -83,6 +83,7 @@ function theme(v){
  document.documentElement.dataset.theme=v;session('theme',v);
  $('theme').innerHTML=ic(v==='dark'?'brightness':'moon');$('theme').title=v==='dark'?'切换为浅色':'切换为深色';
  $('theme').setAttribute('aria-label',$('theme').title);
+ $('m-theme').innerHTML=$('theme').innerHTML;$('m-theme').title=$('theme').title;
 }
 theme(session('theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
 function toast(msg,error=false){
@@ -130,6 +131,8 @@ function pending(){return rows().filter(r=>r.status==='pending')}
 function member(r){return members.find(p=>p.role===r)}
 function setConnection(yes){
  connected=yes;
+ $('m-connection').textContent=yes?'记录保存在本机':'连接中断';
+ $('m-light').className='light'+(yes?'':' off');
  $('local-light').className='light'+(yes?'':' off');
  $('local-text').textContent=yes?'记录保存在本机':'连接中断';
 }
@@ -144,6 +147,7 @@ async function api(action,body={}){
  setConnection(true);return res;
 }
 function lockView(){
+ seminar.reset();
  window.DeskMarkdown.clear();
  locked=true;lastSync++;clearTimeout(scheduled);key='';
  workshop.reset();readUntil.clear();session('selected',null);lastSend=null;modalTask=null;hits=[];resetDemo();document.title='同桌';drafts.clear();turns=[];sideDrafts.clear();sideRef=null;$('side-input').value='';members=[];rooms=[];messages=[];selected='';version=0;
@@ -185,6 +189,7 @@ function saveDraft(){
 function selectRoom(id){
  if(id!==selected){workshop.reset();workBytes=null;window.DeskMarkdown.clear()}
  saveDraft();saveSide();selected=id;archiveView=!!room()?.archived;turns=[];sideRole='codex';loadSide();version=0;messages=[];members=[];hasNew=false;session('selected',id);
+ if(key&&id&&id!=='demo'&&!seminar.active)api('seminar',{op:'select',mode:'chat',room:id}).catch(()=>{});
  const draft=drafts.get(id);$('input').value=draft?.value||'';
  $('search').hidden=true;$('query').value='';hits=[];
  $('stream').scrollTop=0;closeDrawers();menusOff();
@@ -217,9 +222,11 @@ function sync(force=false,initial='',refresh=false){
 async function readSnapshot(force=false,initial='',refresh=false){
  if(!key||locked)return;
  const ask=++lastSync,old=selected;let ver=version,prevCount=messages.length;
- const stats=currentPanel==='stats'&&!document.hidden&&!frame.classList.contains('details-hidden');
- const r=await api('sync',{room:initial||old,known:force||initial?0:ver,incremental:true,stats,refresh,measure:stats&&(workBytes==null||refresh),take_focus:!!(firstLoad||!force&&!modal.open&&!busy)});
- if(ask!==lastSync||old!==selected||locked)return;
+ const meeting=seminar.active,requested=meeting?seminar.id:initial||old;
+ const stats=!document.hidden&&(meeting?seminar.stats:currentPanel==='stats'&&!frame.classList.contains('details-hidden'));
+ const r=await api('sync',{room:requested,known:force||initial?0:meeting?seminar.version:ver,incremental:true,stats,refresh,
+   measure:stats&&(refresh||(meeting?seminar.measuring:workBytes==null)),take_focus:!!(firstLoad||!force&&!modal.open&&!busy)});
+ if(ask!==lastSync||old!==selected||locked||meeting!==seminar.active||meeting&&requested!==seminar.id)return;
  $('app-version').textContent=r.appVersion||'';
  installed=r.installed;seen=r.seen||{};catalog=r.catalog||{};future=r.future||0;
  quotas=r.quotas||{};
@@ -230,8 +237,21 @@ async function readSnapshot(force=false,initial='',refresh=false){
    force=true;
  }
  if($('tool-status'))setHTML('tool-status',toolStatus());
- const listChanged=JSON.stringify(rooms)!==JSON.stringify(r.rooms);
- rooms=r.rooms;
+ seminar.updateList(r);
+ const chats=r.rooms.filter(t=>!t.seminar_state);
+ const listChanged=JSON.stringify(rooms)!==JSON.stringify(chats);
+ rooms=chats;
+ const prefs=r.seminarPreferences;
+ if(r.focus&&rooms.some(t=>t.id===r.focus))seminar.exit();
+ else if(r.focus||firstLoad&&prefs?.mode==='seminar')seminar.activate(r.focus);
+ if(seminar.active){
+   if(firstLoad){
+     firstLoad=false;
+     selectRoom(rooms.find(x=>x.id===prefs?.chat)?.id||rooms.find(x=>!x.archived)?.id||'demo');
+   }
+   if(!seminar.consume(r,r.focus||requested,force))return readSnapshot(true);
+   return;
+ }
  if(r.focus&&rooms.some(t=>t.id===r.focus)){
    initial=r.focus;
    if(selected!==initial){
@@ -240,7 +260,7 @@ async function readSnapshot(force=false,initial='',refresh=false){
    }
  }
  if(firstLoad||(!isDemo()&&!room())){
-   const goto=initial||session('selected');
+   const goto=initial||session('selected')||prefs?.chat;
    const live=rooms.find(x=>x.id===goto);
    const chosen=live?.id||(goto==='demo'?'demo':(rooms.find(x=>!x.archived)?.id||'demo'));
    firstLoad=false;
@@ -298,9 +318,9 @@ function watch(){
  clearTimeout(scheduled);
  if(!key||locked)return;
  scheduled=setTimeout(async()=>{
-    try{if(!busy)await sync()}catch(e){if(!locked)renderBar()}
+    try{if(!busy)await sync()}catch(e){if(!locked&&!seminar.active)renderBar()}
     watch();
- },document.hidden?5400:connected?(turns.some(active)||roles.some(w=>quotas[w]?.busy)?450:1400):4900);
+ },document.hidden?5400:connected?((seminar.active?seminar.running:turns.some(active))||roles.some(w=>quotas[w]?.busy)?450:1400):4900);
 }
 async function init(){
  sizePanels(true);
@@ -315,6 +335,7 @@ async function init(){
  }catch(e){lockView();$('locked-info').textContent=e.message+' 请重新启动同桌。'}
 }
 function startDemo(){
+ qs('#shell .mode-switch').hidden=true;
  $('update').hidden=true;
  key='';firstLoad=false;locked=false;selected='demo';$('shell').hidden=false;$('locked').hidden=true;
  setConnection(false);$('local-text').textContent='独立演示';$('lock').hidden=true;
@@ -1239,13 +1260,13 @@ function historySelect(prefix,value){
  return row+`<div class="history-picker" id="${prefix}-projects" hidden></div>`;
 }
 const historyRequired='请至少选择一个 Codex 项目，或关闭项目历史。';
-function bindHistory(prefix,value){
+function bindHistory(prefix,value,{load,unit='项目',label='Codex 项目',required=historyRequired,details}={}){
  const control=$(prefix+'-history'),box=$(prefix+'-projects');
  const selectedIds=new Set(Array.isArray(value)?value:[]);
  box.selection=selectedIds;
  function clearError(){
    const alert=$('modal-error');
-   if(alert?.textContent===historyRequired&&(control.value!=='selected'||selectedIds.size)){
+   if(alert?.textContent===required&&(control.value!=='selected'||selectedIds.size)){
      alert.hidden=true;
      alert.textContent='';
    }
@@ -1253,22 +1274,22 @@ function bindHistory(prefix,value){
  async function refresh(){
    clearError();
    box.hidden=control.value!=='selected';
-   if(box.hidden||box.loaded)return;
+   if(box.hidden||box.loaded||(details&&!details.open))return;
    box.loaded=true;
-   box.textContent='正在读取本机项目…';
+   box.textContent='正在读取本机'+unit+'…';
    try{
-     const {projects}=await api('codex_projects');
+     const projects=load?await load():(await api('codex_projects')).projects;
      if(!box.isConnected)return;
      const names=new Map();
      for(const p of projects)names.set(p.name,(names.get(p.name)||0)+1);
      const rows=projects.concat([...selectedIds].filter(id=>!projects.some(p=>p.id===id))
        .map(id=>({id,name:'已不可用 · '+id.slice(-8)})));
-     if(!rows.length){box.textContent='本机 Codex App 暂无项目。';return}
-     box.innerHTML=`<div class="history-filter">${ic('search')}<input type="search" placeholder="搜索项目" aria-label="搜索 Codex 项目" autocomplete="off"><small aria-live="polite"></small></div>
-       <div class="history-options" role="group" aria-label="允许查阅的项目">${rows.map(p=>
+     if(!rows.length){box.textContent=load?'暂无可选的'+unit+'。':'本机 Codex App 暂无项目。';return}
+     box.innerHTML=`<div class="history-filter">${ic('search')}<input type="search" placeholder="搜索${esc(unit)}" aria-label="搜索${esc(label)}" autocomplete="off"><small aria-live="polite"></small></div>
+       <div class="history-options" role="group" aria-label="允许查阅的${esc(unit)}">${rows.map(p=>
          `<label><input type="checkbox" value="${esc(p.id)}" ${selectedIds.has(p.id)?'checked':''}>
-           <span>${esc(p.name)}${names.get(p.name)>1?' · '+esc(p.id.slice(-8)):''}</span></label>`).join('')}
-       <div class="history-empty" hidden>没有匹配的项目</div></div>`;
+           <span>${esc(p.name)}${p.detail?' · '+esc(p.detail):''}${names.get(p.name)>1?' · '+esc(p.id.slice(-8)):''}</span></label>`).join('')}
+       <div class="history-empty" hidden>没有匹配的${esc(unit)}</div></div>`;
      const search=qs('input[type=search]',box);
      const count=()=>{qs('small',box).textContent='已选 '+selectedIds.size};
      count();
@@ -1295,13 +1316,14 @@ function bindHistory(prefix,value){
    }
  }
  control.onchange=refresh;
+ if(details)details.addEventListener('toggle',refresh);
  refresh();
 }
-function readHistory(prefix){
+function readHistory(prefix,required=historyRequired){
  const mode=$(prefix+'-history').value;
  if(mode!=='selected')return mode==='inherit'?null:mode;
  const values=[...$(prefix+'-projects').selection];
- if(!values.length)throw Error(historyRequired);
+ if(!values.length)throw Error(required);
  return values;
 }
 function editHistory(){
@@ -1853,25 +1875,33 @@ async function post(checked=false){
 async function updateApp(){
  if(!key||modal.open)return;
  saveDraft();saveSide();
- const hasDrafts=drafts.size>0||Array.from(sideDrafts.values()).some(d=>d.body);
- const button=$('update');
+ const hasDrafts=seminar.drafts||drafts.size>0||Array.from(sideDrafts.values()).some(d=>d.body);
+ const button=$(seminar.active?'m-update':'update'),surface=seminar.active?$('meeting'):frame;
  button.setAttribute('aria-busy','true');
- frame.inert=true;
+ surface.inert=true;
  const hint=setTimeout(()=>toast('正在检查本机版本…'),350);
  let switching=false;
  try{
-   const result=await api('update',{room:isDemo()?'':selected,drafts:hasDrafts});
+   const result=await api('update',{room:seminar.active?seminar.id:isDemo()?'':selected,drafts:hasDrafts});
    switching=result.updating;
    toast(switching?'正在打开同桌 '+result.version+'…':'已是本机最新版本 · 同桌 '+result.version);
  }finally{
    clearTimeout(hint);
    if(!switching){
-     frame.inert=false;
+     surface.inert=false;
      button.removeAttribute('aria-busy');
    }
  }
 }
 async function exec(action,el){
+ if(action==='m-exit'){
+   await api('seminar',{op:'select',room:isDemo()?'':selected,mode:'chat'});
+   seminar.exit();await sync(true);return;
+ }
+ if(action==='m-enter'){saveDraft();saveSide();menusOff();closeDrawers()}
+ if(action.startsWith('m-'))return seminar.act(action.slice(2),el);
+ if(seminar.active&&['new','preferences','search','find-all'].includes(action))
+   return seminar.act(({new:'new',preferences:'settings',search:'search','find-all':'filter'})[action],el);
  const who=el?.dataset.who,id=Number(el?.dataset.id),rid=el?.dataset.room||selected;
  const r=rid===selected?room():rooms.find(t=>t.id===rid);
  if(el?.dataset.room&&!r)throw Error('该讨论已不存在。');
@@ -2036,6 +2066,7 @@ document.addEventListener('keydown',e=>{
  if(locked||e.isComposing||e.keyCode===229)return;
  const mod=e.metaKey||e.ctrlKey;
  if(e.key==='Enter'&&e.repeat&&!e.shiftKey){e.preventDefault();return}
+ if(seminar.active&&!modal.open)return seminar.keydown(e,mod);
  if(e.target===mentionField&&mentionList.length&&!mod){
    if(e.key==='Escape'){e.preventDefault();return hideMentions()}
    if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();mentionIndex=(mentionIndex+(e.key==='ArrowDown'?1:-1)+mentionList.length)%mentionList.length;return highlightMention()}
@@ -2078,6 +2109,8 @@ window.addEventListener('focus',()=>{if(native&&!busy&&!locked&&!firstLoad)sync(
 window.addEventListener('resize',()=>{if(!locked){sizePanels();composerSize();updateScroll()}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&key)renderRooms();if(!document.hidden&&key&&!locked&&!busy)sync().catch(()=>{if(!locked)renderBar()});watch()});
 window.addEventListener('pageshow',e=>{if(e.persisted&&key&&!locked)sync(true).catch(()=>lockView())});
+const seminar=window.DeskSeminar({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast,dialog,modal,field,bindHistory,readHistory,
+ setHTML,setPanel,writeClipboard,level,quotaPanel,sumUsage,storageLabel,number,duration,models:()=>catalog,active});
 const workshop=window.DeskWorkshop({$,qs,qa,btn,ic,esc,room,rows,withModels,isDemo,name,roles,avatar,handle,
  api,sync,toast,dialog,modal,dialogError,writeClipboard,fmt,day,closeDrawers,bottom,composerSize,saveDraft,
  peerLimit,quotaRules,turns:()=>turns,defaults:()=>defaults});

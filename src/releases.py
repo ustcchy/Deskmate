@@ -17,6 +17,8 @@ with INFO.open("rb") as fp:
     _info = plistlib.load(fp)
 VERSION = _info["CFBundleShortVersionString"]
 IDENTIFIER = _info["CFBundleIdentifier"]
+PRODUCT_VERSION = _info.get("DeskProductVersion", VERSION)
+PREVIEW = IDENTIFIER == 'local.tongzhuo.Desk.Preview'
 
 
 def release_dir(home):
@@ -146,7 +148,7 @@ def launch(app):
 
 def retire_older(current, active):
     """Only a managed installation may clean up other verified releases."""
-    if current != bundle(DIST, VERSION):
+    if PREVIEW or current != bundle(DIST, VERSION):
         return []
     folder = DIST
     # Do not resolve paths to running copies outside the managed directory.

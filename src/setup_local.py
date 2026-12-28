@@ -144,8 +144,8 @@ def verify_bundle(path):
     if any(p.is_symlink() for p in path.rglob('*')):
         raise Stop('同桌应用含意外的文件链接，已停止。')
     for name in ['desk.py','store.py','bridge.py','desktop.py','turns.py','agents.py','clients.py',
-                 'recall.py','codex_history.py','gemini_recall.py','research.py','quota.py','releases.py','setup_local.py',
-                 'web/index.html','web/app.js','web/workshop.js','web/workshop.css','web/style.css','web/brand.svg']:
+                 'recall.py','codex_history.py','gemini_recall.py','research.py','seminar.py','seminar_protocol.py','seminar_history.py','quota.py','releases.py','setup_local.py',
+                 'web/index.html','web/app.js','web/seminar.js','web/seminar.css','web/workshop.js','web/workshop.css','web/style.css','web/brand.svg']:
         if not (path/'Contents/Resources/app'/name).is_file():
             raise Stop('同桌应用资源不完整，未接入。')
     if subprocess.run(['/usr/bin/codesign','--verify','--strict',str(path)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:

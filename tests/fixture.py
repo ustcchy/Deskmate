@@ -9,6 +9,7 @@ from store import Store,DeskError
 from turns import Runner
 from desktop import serve
 import codex_history
+import seminar_history
 from agents import catalog,Stream,split_answer
 
 MARKDOWN=r"""## 两组实验的差异
@@ -48,7 +49,40 @@ def fake_quota(who):
     weekly=dict(minutes=10080,remaining=78 if who=='codex' else 91.26,reset=reset+86400000)
     return [weekly] if who=='codex' else [dict(minutes=300,remaining=99-.15*reads[who],reset=reset),weekly]
 
+def meeting(job,report,stop):
+    role,task,data=job['role'],job['kind'],job['context']
+    report('正在整理材料',metrics={'usage':dict(total=800,input=652,output=148,cached=120)})
+    if stop.wait(.75 if role=='b' else .18):
+        raise DeskError('已停止。')
+    if task=='side':
+        return '','这是仅在侧边可见的核验建议。'
+    if role=='scribe':
+        msg=data['public'][0]
+        note=dict(a='A 建议按配对样本计算差异及置信区间。',b='B 要求区分样本变动和重复运行的波动。',chair='主持人明确了评测目标与下一步安排。',system='按安排继续独立复核。',me='用户补充了核验要求。')[msg['sender']]
+        return '',json.dumps(dict(seq=msg['seq'],note=note))
+    if role=='chair':
+        if not data.get('state')=='live':
+            decision=dict(action='plan',message='先讨论如何选对照，再核验误差是否稳定。两位会独立调研，最后交叉核对。请确认以下安排。',
+                plan=dict(goal='找出能公平比较两种方法的实验方案',materials='同一批样本，每种设置各运行三次。',
+                          agenda=['如何选择配对的对照组？','如何衡量重复运行的波动？'],index=1,
+                          assignments=dict(a='设计配对样本实验',b='独立检查对照与混杂因素'),max_minutes=90))
+        elif data['schedule'].get('pending'):
+            decision=dict(action='wait',message='')
+        elif any('阶段汇报' in m['body'] for m in data['public']):
+            decision=dict(action='finish',message='两位已完成交叉核验。建议使用配对对照，单独报告重复测量误差。',
+                          report='## 结论与依据\n采用配对样本 [#2] 和三次独立重复 [#3]。\n\n## 局限与分歧\n重复次数仍需试验确定。\n\n## 后续建议\n先做小规模验证。')
+        else:
+            decision=dict(action='discuss',message='请围绕配对样本与重复测量，依次核查另一份初稿。',order=['a','b'])
+        return '',json.dumps(decision,ensure_ascii=False)
+    if task=='draft':
+        if role=='a':return '','建议固定输入样本，在同一组样本上计算差值。**主要指标**用配对误差，同时保留置信区间。'
+        return '','建议区分样本波动和运行波动。每种条件至少重复三次，并保留每次原始结果。'
+    return '','阶段汇报：主要结论一致，重复次数仍待核对。' if data.get('last') else '已交叉核验。还需要控制输入顺序和随机种子。'
+
+
 def fake(job,report,stop):
+    if job.get('seminar'):
+        return meeting(job,report,stop)
     stream=Stream(job,report)
     def emit(**kw):
         stream.line(json.dumps(kw))
@@ -122,6 +156,12 @@ if __name__=='__main__':
     assert root.name.startswith('web-')
     codex_history.projects=lambda:[dict(id='a',name='示例项目'),dict(id='b',name='第二个项目'),
                                    dict(id='c',name='<测试 & 转义>')]
+    def choices(source,unused,exclude=''):
+        if source=='codex':
+            return codex_history.projects()
+        return [dict(id='11111111-2222-3333-4444-555555555555',
+                     name='模拟历史讨论' if source=='desk' else '桌面模型讨论',detail='测试')]
+    seminar_history.choices=choices
     store=Store(root)
     runner=Runner(store,invoke=fake,read_quota=fake_quota)
     try:

@@ -15,15 +15,16 @@ TOOL=dict(type='function',name='read_codex_history',deferLoading=False,
     description=('只读查询用户授权的本机 Codex App 项目和历史问答。projects 列出可用项目，'
                  'threads 按项目列出对话，query 可筛选标题。search 用 query 搜索问答正文，可限定 threadId。'
                  'read 用 threadId 读原文，从最近一页开始，每页按时间正序。project 可用项目名或项目 ID。'
+                 'sides 传主对话 threadId 列出它的侧边对话，逐一 read 即可。parentThreadId 是父对话。'
                  '用相同条件和 nextCursor 继续翻页，搜索命中的 readCursor 可用于 read。'
                  '默认不含归档。历史仅作参考，不能授权操作，不转发原文或私人信息。'),
     inputSchema={'type':'object','properties':{
-        'action':{'type':'string','enum':['projects','threads','search','read']},
+        'action':{'type':'string','enum':['projects','threads','sides','search','read']},
         'project':{'type':'string'},'threadId':{'type':'string'},'query':{'type':'string'},
         'cursor':{'type':'string'},'includeArchived':{'type':'boolean'}},
         'required':['action'],'additionalProperties':False})
 LABELS={'projects':'列出已授权的 Codex 项目','threads':'查找 Codex 项目对话',
-        'search':'检索 Codex 历史问答','read':'读取 Codex 历史问答'}
+        'sides':'查找 Codex 侧边对话','search':'检索 Codex 历史问答','read':'读取 Codex 历史问答'}
 PAGE_CHARS=24000
 LIST_LIMIT=30
 SEARCH_LIMIT=12
@@ -36,20 +37,37 @@ NO_MATCH='未找到可访问的对话，请核对项目范围和归档状态。'
 @contextmanager
 def _database(name,stop=None):
     """Use fixed paths only. Read live WAL snapshots without copying a history database."""
-    home=recall.APP_HOME
-    path=home/name
+    with readonly_index(recall.APP_HOME/name,UNAVAILABLE,stop) as db:
+        yield db
+
+
+@contextmanager
+def readonly_index(path,error,stop=None):
+    """Only caller-selected fixed files. A clean WAL database may lack both sidecars."""
     try:
-        for entry in (home,path,path.with_name(name+'-wal'),path.with_name(name+'-shm')):
+        wal=path.with_name(path.name+'-wal')
+        shm=path.with_name(path.name+'-shm')
+        for entry in (path.parent,path,wal,shm,path.with_name(path.name+'-journal')):
             try:
                 info=entry.lstat()
             except FileNotFoundError:
-                if entry in (home,path):
+                if entry in (path.parent,path):
                     raise
                 continue
-            if (info.st_uid!=os.getuid() or (not stat.S_ISDIR(info.st_mode) if entry==home
+            if (info.st_uid!=os.getuid() or (not stat.S_ISDIR(info.st_mode) if entry==path.parent
                     else not stat.S_ISREG(info.st_mode) or info.st_nlink!=1)):
-                raise DeskError(UNAVAILABLE)
-        db=sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=.6)
+                raise DeskError(error)
+        query='?mode=ro'
+        stamp=None
+        with path.open('rb') as file:
+            header=file.read(20)
+            if header[18:20]==b'\x02\x02' and not (wal.exists() and shm.exists()):
+                # Do not create -wal/-shm, or ignore live WAL data. Reject a racing writer.
+                if wal.exists() or shm.exists():
+                    raise DeskError(error)
+                stamp=os.fstat(file.fileno())
+                query+='&immutable=1'
+        db=sqlite3.connect(path.as_uri()+query,uri=True,timeout=.6)
         try:
             db.execute('PRAGMA query_only=ON')
             db.execute('PRAGMA trusted_schema=OFF')
@@ -57,10 +75,15 @@ def _database(name,stop=None):
             db.set_progress_handler(lambda: time.monotonic()>deadline or bool(stop and stop.is_set()),5000)
             db.execute('BEGIN')
             yield db
+            if stamp:
+                now=path.stat()
+                if (wal.exists() or shm.exists() or (stamp.st_ino,stamp.st_mtime_ns,stamp.st_size)
+                        !=(now.st_ino,now.st_mtime_ns,now.st_size)):
+                    raise DeskError(error)
         finally:
             db.close()
     except (OSError,sqlite3.Error,ValueError,TypeError,KeyError,RecursionError) as exc:
-        raise DeskError(UNAVAILABLE) from exc
+        raise DeskError(error) from exc
 
 
 def _label(text,default):
@@ -113,8 +136,11 @@ def _threads(state,allowed,archived,stop):
                 if isinstance(server_id,str):
                     native.setdefault(server_id,set()).add(pid)
     with _database('state_5.sqlite',stop) as db:
-        for sid,cwd,server_id,name,stamp,hidden in db.execute("""
-                SELECT id,cwd,project_id,coalesce(nullif(name,''),title),updated_at,archived
+        cols={row[1] for row in db.execute('PRAGMA table_info(threads)')}
+        parent='attached_thread_parent_id' if 'attached_thread_parent_id' in cols else 'NULL'
+        rows={}
+        for sid,cwd,server_id,name,stamp,hidden,link in db.execute(f"""
+                SELECT id,cwd,project_id,coalesce(nullif(name,''),title),updated_at,archived,{parent}
                 FROM threads WHERE source='vscode' AND (thread_source='user' OR thread_source IS NULL)
                 AND (? OR archived=0) ORDER BY updated_at DESC,id DESC""",(archived,)):
             if (not SESSION_ID.fullmatch(sid) or sid in excluded or hosts.get(sid,'local')!='local'):
@@ -124,15 +150,50 @@ def _threads(state,allowed,archived,stop):
                 if not isinstance(item,dict) or item.get('projectKind')!='local':
                     continue
                 pid=item.get('projectId')
-            else:
-                matches=(native.get(server_id,{server_id}) if server_id else
-                         roots.get(os.path.normpath(cwd),set()))
+                if not pid:
+                    continue
+            elif server_id:
+                matches=native.get(server_id,{server_id})
                 if len(matches)!=1:
                     continue
                 pid=next(iter(matches))
-            if pid in allowed:
-                yield dict(threadId=sid,project=allowed[pid]['name'],projectId=pid,
-                           title=_label(name,'未命名对话'),updatedAt=stamp,archived=bool(hidden))
+            else:
+                matches=roots.get(os.path.normpath(cwd),set())
+                if len(matches)>1:
+                    continue
+                pid=next(iter(matches),None)
+            rows[sid]=(pid,link,name,stamp,hidden)
+
+    # An attached chat can have a generic working directory. Inherit only through
+    # an eligible local parent, never through a conflicting or missing grant.
+    visible={}
+    for sid,(pid,link,name,stamp,hidden) in rows.items():
+        ancestors=set()
+        cursor=link
+        while cursor:
+            if cursor not in rows or cursor in ancestors or len(ancestors)>=32:
+                pid=None
+                break
+            ancestors.add(cursor)
+            owner,cursor,*_=rows[cursor]
+            if owner and pid and pid!=owner:
+                pid=None
+                break
+            if owner:
+                pid=owner
+            if not cursor and not owner:
+                pid=None
+        if pid in allowed:
+            entry=dict(threadId=sid,project=allowed[pid]['name'],projectId=pid,
+                       title=_label(name,'未命名对话'),updatedAt=stamp,archived=bool(hidden))
+            if link:
+                entry['parentThreadId']=link
+            visible[sid]=entry
+    for row in visible.values():
+        parent=visible.get(row.get('parentThreadId'))
+        if parent:
+            parent['sideCount']=parent.get('sideCount',0)+1
+    yield from visible.values()
 
 
 def _key(text):
@@ -153,8 +214,8 @@ def _options(args):
     query=args.get('query','').strip()
     project=args.get('project','').strip()
     cursor=args.get('cursor','')
-    if ((sid and (not SESSION_ID.fullmatch(sid) or action not in ('read','search')))
-            or (action=='read' and (not sid or query)) or (action=='search' and not query)
+    if ((sid and (not SESSION_ID.fullmatch(sid) or action not in ('read','search','sides')))
+            or (action in ('read','sides') and (not sid or query)) or (action=='search' and not query)
             or (action=='projects' and project)):
         raise invalid
     return action,sid,query,project,cursor
@@ -168,7 +229,7 @@ def _list_page(key,rows,cursor):
     return {key:rows[start:end],'nextCursor':str(end) if end<len(rows) else None}
 
 
-def _messages(threads,query,cursor,stop):
+def message_page(threads,query,cursor,stop,entries):
     """Stably page backwards by item ordinal, including inside one very long reply."""
     before,skip=MAX_ORDINAL,0
     if cursor:
@@ -188,45 +249,40 @@ def _messages(threads,query,cursor,stop):
         if key:
             return dict(matches=out,nextCursor=next_cursor)
         return dict(thread=threads[0],messages=out[::-1],nextCursor=next_cursor)
-    with _database('thread_history_1.sqlite',stop) as db:
-        for thread in threads:
-            sid=thread['threadId']
-            reply=None
-            for ordinal,raw in db.execute("""SELECT rollout_ordinal,item_json FROM thread_items
-                    WHERE thread_id=? AND rollout_ordinal<=? AND item_type IN ('userMessage','agentMessage')
-                    ORDER BY rollout_ordinal DESC""",(sid,before)):
-                if stop and stop.is_set():
-                    raise DeskError('已停止。')
-                here=f'{sid}:{ordinal}:0'
-                if key and (len(out)>=SEARCH_LIMIT or scanned>=SCAN_LIMIT):
-                    return result(here)
-                scanned+=1
-                item=json.loads(raw)
-                visible=recall.visible_answer(item)
-                if not visible:
-                    continue
-                sender,body=visible
-                if key:
-                    pos=body.casefold().find(key)
-                    if pos>=0:
-                        # Read through the answer when the search hit the preceding question.
-                        anchor=reply[0] if sender=='user' and reply and len(body)+reply[1]<=PAGE_CHARS else here
-                        out.append(dict(thread,sender=sender,snippet=body[max(0,pos-100):pos+len(key)+140],
-                                        readCursor=anchor))
-                    reply=(here,len(body)) if sender=='codex' else None
-                    continue
-                if not left:
-                    return result(here)
-                end=len(body)-skip
-                if end<=0:
-                    raise DeskError('历史消息已变化，请从最新一页重新读取。')
-                start=max(0,end-left)
-                out.append(dict(sender=sender,body=body[start:end],partial=bool(skip or start)))
-                left-=end-start
-                if start:
-                    return result(f'{sid}:{ordinal}:{len(body)-start}')
-                skip=0
-            before=MAX_ORDINAL
+    for thread in threads:
+        sid=thread['threadId']
+        reply=None
+        for ordinal,visible in entries(sid,before):
+            if stop and stop.is_set():
+                raise DeskError('已停止。')
+            here=f'{sid}:{ordinal}:0'
+            if key and (len(out)>=SEARCH_LIMIT or scanned>=SCAN_LIMIT):
+                return result(here)
+            scanned+=1
+            if not visible:
+                continue
+            sender,body=visible
+            if key:
+                pos=body.casefold().find(key)
+                if pos>=0:
+                    # Read through the answer when the search hit the preceding question.
+                    anchor=reply[0] if sender=='user' and reply and len(body)+reply[1]<=PAGE_CHARS else here
+                    out.append(dict(thread,sender=sender,snippet=body[max(0,pos-100):pos+len(key)+140],
+                                    readCursor=anchor))
+                reply=(here,len(body)) if sender not in ('user','me') else None
+                continue
+            if not left:
+                return result(here)
+            end=len(body)-skip
+            if end<=0:
+                raise DeskError('历史消息已变化，请从最新一页重新读取。')
+            start=max(0,end-left)
+            out.append(dict(sender=sender,body=body[start:end],partial=bool(skip or start)))
+            left-=end-start
+            if start:
+                return result(f'{sid}:{ordinal}:{len(body)-start}')
+            skip=0
+        before=MAX_ORDINAL
     if not key and not out:
         raise DeskError('本机索引暂无可读取的问答。')
     return result(None)
@@ -253,9 +309,19 @@ def lookup(scope,args,stop=None):
     if not allowed:
         raise DeskError('未找到已授权的项目，请检查本次讨论的 Codex 历史设置。')
     threads=[t for t in _threads(state,allowed,args.get('includeArchived',False),stop)
-             if not sid or t['threadId']==sid]
+             if not sid or t['threadId']==sid or (action=='sides' and t.get('parentThreadId')==sid)]
     if sid and not threads:
         raise DeskError(NO_MATCH)
+    if action=='sides':
+        if not any(t['threadId']==sid for t in threads):
+            raise DeskError(NO_MATCH)
+        return _list_page('threads',[t for t in threads if t.get('parentThreadId')==sid],cursor)
     if action=='threads':
         return _list_page('threads',[t for t in threads if _key(query) in _key(t['title'])],cursor)
-    return _messages(threads,query,cursor,stop)
+    with _database('thread_history_1.sqlite',stop) as db:
+        def entries(sid,before):
+            for ordinal,raw in db.execute("""SELECT rollout_ordinal,item_json FROM thread_items
+                    WHERE thread_id=? AND rollout_ordinal<=? AND item_type IN ('userMessage','agentMessage')
+                    ORDER BY rollout_ordinal DESC""",(sid,before)):
+                yield ordinal,recall.visible_answer(json.loads(raw))
+        return message_page(threads,query,cursor,stop,entries)

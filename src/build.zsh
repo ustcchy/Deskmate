@@ -4,6 +4,15 @@ set -euo pipefail
 umask 077
 src="${0:A:h}"
 version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$src/Info.plist")"
+preview=0
+if [[ "${1:-}" == "--preview" ]]; then
+  preview=1
+  shift
+  if (( $# != 1 )); then
+    print -u2 "请指定独立试用包的输出路径。"
+    exit 1
+  fi
+fi
 if (( $# )); then
   out="${1:a}"
 else
@@ -26,8 +35,12 @@ arch_flags=(-swift-version 5 -target arm64-apple-macosx13.0 -module-cache-path "
 "$base/MakeIcon" "$base/Desk.iconset"
 /usr/bin/iconutil -c icns "$base/Desk.iconset" -o "$res/Desk.icns"
 /bin/cp "$src/Info.plist" "$app/Contents/Info.plist"
-/bin/cp "$src"/{desk,bridge,store,desktop,agents,clients,recall,codex_history,gemini_recall,research,quota,turns,setup_local,releases}.py "$res/app/"
-/bin/cp "$src"/web/{app.js,workshop.js,workshop.css,style.css,index.html,brand.svg,markdown.js,markdown.css} "$res/app/web/"
+if (( preview )); then
+  /usr/bin/plutil -replace CFBundleIdentifier -string local.tongzhuo.Desk.Preview "$app/Contents/Info.plist"
+  /usr/bin/plutil -replace CFBundleDisplayName -string "同桌试用" "$app/Contents/Info.plist"
+fi
+/bin/cp "$src"/{desk,bridge,store,desktop,agents,clients,recall,codex_history,gemini_recall,research,seminar,seminar_protocol,seminar_history,quota,turns,setup_local,releases}.py "$res/app/"
+/bin/cp "$src"/web/{app.js,seminar.js,seminar.css,workshop.js,workshop.css,style.css,index.html,brand.svg,markdown.js,markdown.css} "$res/app/web/"
 mkdir "$res/app/web/vendor"
 /bin/cp "$src"/web/vendor/{markdown-it,katex}.{min.js,LICENSE.txt} "$res/app/web/vendor/"
 agy="${src:h}/.runtime/agy"

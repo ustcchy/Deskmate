@@ -26,6 +26,29 @@ class Runner:
         self.closing=threading.Event()
         self.workers={}
         self.store.interrupt_turns()
+        self.monitor=None
+
+    def watch_meetings(self):
+        # Only one lightweight timer per window. It exits as soon as the last meeting ends.
+        with self.lock:
+            if not self.monitor and not self.closing.is_set():
+                self.monitor=threading.Thread(target=self._watch_meetings,daemon=True)
+                self.monitor.start()
+
+    def _watch_meetings(self):
+        while not self.closing.is_set():
+            try:
+                with self.lock:
+                    providers=self.store.seminar.live_providers()
+                    if not providers:
+                        self.monitor=None
+                        return
+                balances=self.quotas.snapshot(refresh=True,providers=providers) if self.quotas else {}
+                for room in self.store.seminar.tick(balances):
+                    self.notify(room)
+            except (sqlite3.Error,DeskError):
+                pass
+            self.closing.wait(10)
 
     def notify(self,room=None):
         room=normalize(room) if room else None
@@ -87,7 +110,9 @@ class Runner:
                         if not stop.is_set():
                             checked=(job['preflight'],reason)
                         continue
-                    self._reply(key,job,stop)
+                    result=self._reply(key,job,stop)
+                    if self.clients and result in ('release_group','release_speakers'):
+                        self.clients.release_group(room,result=='release_group')
                 finally:
                     with self.lock:
                         self.running.pop(key,None)
@@ -116,16 +141,17 @@ class Runner:
                 result=dict(body=body,summary=summary)
         except Exception as exc:
             result=dict(error=str(exc) if isinstance(exc,DeskError) else '调用失败，请检查模型接入后重试。')
-            if isinstance(exc,Disconnected) and job.get('study') and job['study'].get('retry'):
+            if isinstance(exc,Disconnected) and (job.get('seminar') or (job.get('study') and job['study'].get('retry'))):
                 result['disconnected']=True
         # Once sent, retry only the local commit, never the model call.
         delay=0
         while not stop.is_set():
             try:
-                if self.store.finish(job,**result)=='retry':
+                committed=self.store.finish(job,**result)
+                if committed=='retry':
                     # The worker still owns this slot. Re-enter claim() for fresh budget and deadline checks.
                     stop.wait(RETRY_WAIT)
-                return
+                return committed
             except Exception as exc:
                 if isinstance(exc,DeskError) and not result.get('error'):
                     result={'error':str(exc)}
@@ -141,6 +167,8 @@ class Runner:
             for job,stop in self.running.values():
                 stop.set()
             workers=list(self.workers.values())
+        if self.monitor:
+            self.monitor.join(timeout=2)
         self.store.interrupt_turns()
         for worker in workers:
             worker.join(timeout=2.5)

@@ -118,8 +118,9 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         frame=NSRect(x:10,y:10,width:1360,height:840)
         #endif
         window=NSWindow(contentRect:frame,styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
-        let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
-        window.title="同桌 \(version) · 联合研讨"
+        let version=Bundle.main.object(forInfoDictionaryKey:"DeskProductVersion") as? String ?? ""
+        let preview=Bundle.main.bundleIdentifier == "local.tongzhuo.Desk.Preview"
+        window.title="同桌 \(version)" + (preview ? " · 独立试用" : " · 聊天与研讨")
         window.contentMinSize=NSSize(width:375,height:515)
         window.isReleasedWhenClosed=false
         window.isRestorable=false
@@ -252,7 +253,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
                     DispatchQueue.main.async { NSApp.terminate(nil) }
                 }
             }
-        case "sync","create","send","recipient","configure","policy","defaults","aside","cancel","retry",
+        case "sync","seminar","create","send","recipient","configure","policy","defaults","aside","cancel","retry",
              "rename","pause","allow","pin","approve","block","delete","preferences","theme","archive",
              "permissions","peer_mode","pure_mode","stops","codex_memory","gemini_memory",
              "study","bookmark","find_messages","resume_peer","codex_login","codex_history","codex_projects":
@@ -304,7 +305,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
     }
     @objc private func createRoom(){web.evaluateJavaScript("if(!document.querySelector('dialog[open]')) document.querySelector('.new')?.click()")}
     @objc private func searchDiscussions(){web.evaluateJavaScript("if(!document.querySelector('dialog[open]')) document.querySelector('#find-all')?.click()")}
-    @objc private func searchRoom(){web.evaluateJavaScript("if(!document.querySelector('dialog[open]')){ if(document.querySelector('#search').hidden) document.querySelector('[data-action=search]').click();document.querySelector('#query').select();}")}
+    @objc private func searchRoom(){web.evaluateJavaScript("if(!document.querySelector('dialog[open]')){ if(!document.querySelector('#meeting').hidden){if(document.querySelector('#m-find').hidden)document.querySelector('[data-action=m-search]').click(); document.querySelector('#m-search').select()}else{if(document.querySelector('#search').hidden)document.querySelector('[data-action=search]').click();document.querySelector('#query').select()}}")}
     @objc private func showPrivacy(){web.evaluateJavaScript("if(!document.querySelector('dialog[open]')) document.querySelector('[data-action=privacy]').click()")}
     @objc private func appSettings(){web.evaluateJavaScript("if(!document.querySelector('dialog[open]')) document.querySelector('[data-action=preferences]').click()")}
     @objc private func helpDesk(){web.evaluateJavaScript("if(!document.querySelector('dialog[open]')) document.querySelector('[data-action=guide]').click()")}
@@ -380,6 +381,37 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         get('study-open').click();
         if(!get('study-topic')||!get('study-estimate').textContent.includes('11 次'))throw Error('native agenda form missing');
         get('modal').close();
+        await new Promise(resolve=>setTimeout(resolve,40));
+        const waitFor=async fn=>{
+            for(let i=0;i<60;i++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,24))}
+            throw Error('seminar UI did not settle');
+        };
+        document.querySelector('[data-action=m-enter]').click();
+        await waitFor(()=>!get('meeting').hidden && get('m-intro').innerText.includes('研究'));
+        get('m-new').click();
+        await waitFor(()=>!!get('m-list').querySelector('[aria-current=true]'));
+        if(get('modal').open||get('m-input').disabled||document.querySelectorAll('#m-inspector [role=tab]').length!==4)throw Error('seminar preparation unavailable');
+        const next=await desk.postMessage({action:'sync'});
+        if(!next.rooms.some(r=>r.seminar_state==='planning')||next.seminarPreferences.mode!=='seminar')
+            throw Error('separate seminar state not saved');
+        document.querySelector('.m-seats [data-action=m-history]').click();
+        await waitFor(()=>!!get('m-read-chair'));
+        if(get('m-read-chair').checked||get('m-read-scribe'))throw Error('unexpected default history');
+        get('m-read-chair').click();
+        get('m-history-chair').querySelector('summary').click();
+        change('m-chair-client-history','selected');
+        change('m-chair-desk-history','off');
+        const choices=()=>get('m-chair-client-projects').querySelectorAll('input[type=checkbox]');
+        await waitFor(()=>choices().length===2);
+        choices()[0].click();
+        document.querySelector('#modal [data-action=confirm]').click();
+        await waitFor(()=>!get('modal').open);
+        const meeting=await desk.postMessage({action:'sync',room:next.seminarPreferences.seminar,known:0});
+        const history=meeting.seminar.config.people.chair.history;
+        if(history.client?.[0]!=='a'||history.desk!=='off'||meeting.turns.length)
+            throw Error('history scope did not persist independently');
+        document.querySelector('[data-action=m-exit]').click();
+        await waitFor(()=>!get('shell').hidden && get('room-title').textContent==='本机窗口验证');
         return room.peer_limit===0 && room.quota_stops['codex:10080']===45 &&
             room.pure_mode===0 && room.codex_memory===1 && room.gemini_memory===1 &&
             room.codex_history?.length===1 && room.codex_history[0]==='b';

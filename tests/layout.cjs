@@ -6,11 +6,12 @@ const path=require('node:path');
 const fs=require('node:fs');
 const cwd=path.resolve(__dirname,'..');
 const appVersion=spawnSync('/usr/bin/plutil',['-extract','CFBundleShortVersionString','raw',path.join(cwd,'src/Info.plist')],{encoding:'utf8'}).stdout.trim();
+const productVersion=spawnSync('/usr/bin/plutil',['-extract','DeskProductVersion','raw',path.join(cwd,'src/Info.plist')],{encoding:'utf8'}).stdout.trim();
 const out=path.join(cwd,'.build',appVersion,'shots');
 fs.mkdirSync(out,{recursive:true});
 const file=(name)=>path.join(out,name+'.png');
 const desk=path.join(cwd,'src/desk.py');
-let browser,root,loc;const pageErrors=[],external=[];
+let browser,root,loc,geminiCheck=null;const pageErrors=[],external=[];
 let bridge,responseQueue=[],exportsSeen=[],copiesSeen=[],updatesSeen=[],refsSeen=[];
 async function fixtureReady(){
   root=fs.mkdtempSync(path.join(cwd,'.build/web-'));
@@ -19,6 +20,10 @@ async function fixtureReady(){
   readline.createInterface({input:bridge.stdout}).on('line',(line)=>responseQueue.shift()(JSON.parse(line)));
 }
 async function native(data){
+  if(data.action==='seminar'&&data.op==='check_gemini'){
+    geminiCheck={state:'network',at:Date.now()};
+    return {ok:true};
+  }
   if(data.app_ref)refsSeen.push(data.app_ref);
   if(data.action==='update'){
     updatesSeen.push(data);
@@ -36,7 +41,9 @@ async function native(data){
   }
   if(data.action==='export'){exportsSeen.push(data.text);return {saved:true}}
   if(data.action==='copy'){copiesSeen.push(data.text);return {ok:true}}
-  return new Promise(resolve=>{responseQueue.push(resolve);bridge.stdin.write(JSON.stringify(data)+'\n')});
+  const out=await new Promise(resolve=>{responseQueue.push(resolve);bridge.stdin.write(JSON.stringify(data)+'\n')});
+  if(data.action==='sync'&&geminiCheck)out.geminiCheck=geminiCheck;
+  return out;
 }
 function tool(role,args){
   const req=JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:1,params:{name:'public_chat',arguments:args}});
@@ -313,7 +320,8 @@ async function main(){
   assert(!page.url().includes('#'));
   assert.deepEqual(await page.locator('.panel-tabs button').allTextContents(),['统计','思考过程','侧边对话','设置']);
   assert(await $('#stats').isVisible());
-  assert.equal(await $('#app-version').textContent(),appVersion);
+  assert.equal(await $('#app-version').textContent(),productVersion);
+  if(process.argv.includes('seminar'))return await require('./seminar.cjs')({page,$,click,wait,snap,resize,native,pageErrors,external,updatesSeen,exportsSeen});
   if(process.argv.includes('markdown'))return await markdown();
   if(process.argv.includes('research'))return await research();
   await click('#update');await page.waitForFunction(()=>document.querySelector('#toast').innerText.includes('本机最新'));

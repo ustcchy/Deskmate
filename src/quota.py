@@ -91,10 +91,10 @@ class Quotas:
         self.cache={who:{} for who in PEER}
         self.closed=False
 
-    def snapshot(self,refresh=False,force=False):
+    def snapshot(self,refresh=False,force=False,providers=None):
         with self.lock:
             for who,d in self.cache.items():
-                if refresh and (force or now()-d.get('checked',0)>=60000):
+                if refresh and (providers is None or who in providers) and (force or now()-d.get('checked',0)>=60000):
                     self._schedule(who)
             return {who:dict(d) for who,d in self.cache.items()}
 

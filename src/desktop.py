@@ -5,6 +5,7 @@ import subprocess
 import sys
 import releases
 import codex_history
+import seminar_history
 from store import DeskError, clean, MAX_BODY
 from agents import catalog, validate, system_proxy
 from turns import Runner
@@ -44,11 +45,55 @@ def dispatch(st,p,runner=None,models=None):
     def notify(rid=room):
         if runner:
             runner.notify(rid)
+    if act=='seminar':
+        meeting=st.seminar
+        if models:
+            meeting.models=models
+        op=p.get('op')
+        if op=='select':
+            meeting.select(p.get('mode'),room)
+        elif op=='check_gemini':
+            if not runner or not runner.clients:
+                raise DeskError('请在同桌应用中检查 Antigravity 连接。')
+            runner.clients.check_gemini()
+        elif op=='history_choices':
+            return {'choices':seminar_history.choices(p.get('source'),st.root,room)}
+        elif op=='defaults':
+            meeting.defaults(p.get('config'))
+        elif op=='create':
+            return {'room':meeting.create()}
+        else:
+            result={}
+            if op=='set_history':
+                meeting.set_history(room,p.get('revision'),p.get('people'))
+            elif op=='send':
+                result['id']=meeting.send(room,p.get('body'),p.get('nonce'),p.get('refs'))
+            elif op=='aside':
+                result['id']=meeting.aside(room,p.get('who'),p.get('body'),p.get('reference'))
+            elif op=='start':
+                meeting.start(room,p.get('revision'))
+            elif op=='decide':
+                meeting.decide(room,p.get('revision'),p.get('allow'))
+            elif op in ('stop','resume','retry'):
+                meeting.operate(room,op,p.get('id'))
+            else:
+                raise DeskError('未知的研讨操作。')
+            notify()
+            if runner and op in ('start','resume'):
+                runner.watch_meetings()
+            if runner and runner.clients and op=='stop':
+                runner.clients.drop(room)
+            return dict(result,ok=True)
+        return {'ok':True}
     if act=='sync':
         selected=st.take_focus() if p.get('take_focus') is True else ''
         out=st.snapshot(selected or room,0 if selected else p.get('known'),p.get('incremental') is True)
         out['installed']=(st.root/'installed.json').is_file()
-        out['appVersion']=releases.VERSION
+        out['appVersion']=releases.PRODUCT_VERSION
+        out['packageVersion']=releases.VERSION
+        out['preview']=releases.PREVIEW
+        if runner and runner.clients and getattr(runner.clients,'gemini_check',None):
+            out['geminiCheck']=runner.clients.gemini_check
         out['seen']=tools_seen(st.root) if out['installed'] else {}
         out['focus']=selected
         out['queues']=runner.status(selected or room) if runner else {}
@@ -63,8 +108,12 @@ def dispatch(st,p,runner=None,models=None):
             except (DeskError,OSError):
                 out['workBytes']=None
         if runner and runner.quotas:
-            out['quotas']=runner.quotas.snapshot(refresh=p.get('stats') is True,
-                                                force=p.get('refresh') is True)
+            refresh=p.get('stats') is True
+            rid=selected or room
+            providers=None
+            if refresh and any(r['id']==rid and r['seminar_state'] for r in out['rooms']):
+                providers=st.seminar.stats_providers(rid)
+            out['quotas']=runner.quotas.snapshot(refresh=refresh,force=p.get('refresh') is True,providers=providers)
         return out
     if act=='codex_projects':
         return {'projects':codex_history.projects()}
@@ -152,6 +201,8 @@ def dispatch(st,p,runner=None,models=None):
     raise DeskError('未知的请求。')
 
 def prepare_update(st, request):
+    if releases.PREVIEW:
+        raise DeskError('这是独立试用版，不会切换或清理正式安装。')
     try:
         version=releases.latest(releases.DIST, releases.VERSION)
     except releases.ReleaseError as exc:
@@ -171,7 +222,8 @@ def run(st,offline=False):
     parent=os.getppid()
     runner=Runner(st,read_quota=(lambda who:[]) if offline else None)
     try:
-        update=serve(st,runner,catalog())
+        st.seminar.models=catalog()
+        update=serve(st,runner,st.seminar.models)
     finally:
         runner.close()
     if update:

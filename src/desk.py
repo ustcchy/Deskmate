@@ -22,6 +22,9 @@ def main():
     mcp.add_argument('--no-open',action='store_true',help='No window launches (tests)')
     args=p.parse_args()
     root=args.home.absolute()
+    from releases import PREVIEW
+    if PREVIEW and root==DEFAULT_DIR:
+        root=root.with_name('Tongzhuo-Preview')
     if args.command=='mcp':
         from bridge import run
         from functools import lru_cache

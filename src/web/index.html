@@ -10,10 +10,12 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="markdown.css">
 <link rel="stylesheet" href="workshop.css">
+<link rel="stylesheet" href="seminar.css">
 <script defer src="vendor/markdown-it.min.js"></script>
 <script defer src="vendor/katex.min.js"></script>
 <script defer src="markdown.js"></script>
 <script defer src="workshop.js"></script>
+<script defer src="seminar.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -22,6 +24,10 @@
   <aside id="rail" class="rail">
     <div class="brand"><img src="brand.svg" alt="" width="34" height="34"><span>同桌</span><small id="app-version"></small>
       <button class="icon-btn rail-close" data-icon="leftPanel" data-action="sidebar" title="收起讨论列表"></button></div>
+    <div class="mode-switch" role="group" aria-label="工作模式">
+      <button aria-pressed="true" data-icon="bubble">聊天</button>
+      <button data-action="m-enter" aria-pressed="false" data-icon="notebook">研讨</button>
+    </div>
     <div class="new-row"><button class="btn primary new" data-action="new" data-icon="plus">新建讨论<kbd>⌘ K</kbd></button>
       <button id="find-all" data-action="find-all" data-icon="search" class="icon-btn" title="搜索所有讨论与摘记 ⇧ ⌘ F"></button></div>
     <div class="rail-head"><span id="rail-heading">我的讨论</span><button data-action="filter-rooms" class="icon-btn" title="查找讨论" data-icon="search"></button></div>
@@ -126,6 +132,88 @@
         <p class="privacy-line" id="side-privacy"></p>
       </div>
     </div>
+  </aside>
+</div>
+<div id="meeting" class="shell" hidden>
+  <button class="scrim" data-action="m-close" aria-label="关闭面板" tabindex="-1"></button>
+  <aside class="rail" id="m-rail">
+    <div class="brand"><img src="brand.svg" alt="" width="34" height="34"><span>同桌</span><small id="m-version"></small>
+      <button class="icon-btn" data-action="m-rail" data-icon="leftPanel" title="收起研讨列表"></button></div>
+    <div class="mode-switch" role="group" aria-label="工作模式">
+      <button data-action="m-exit" data-icon="bubble" aria-pressed="false">聊天</button>
+      <button aria-pressed="true" data-icon="notebook">研讨</button>
+    </div>
+    <button class="btn primary" id="m-new" data-action="m-new" data-icon="plus">新建研讨<kbd>⌘ N</kbd></button>
+    <div class="rail-head"><span id="m-list-label">我的研讨</span><button class="icon-btn" data-icon="search" title="查找研讨" data-action="m-filter"></button></div>
+    <div id="m-filter" class="rail-search" hidden><input id="m-q" placeholder="搜索研讨名称" aria-label="查找研讨" maxlength="56"></div>
+    <nav id="m-list" aria-label="研讨列表"></nav>
+    <div class="rail-base">
+      <button class="nav-link" data-action="m-archives" data-icon="archive" id="m-archive-list">已归档</button>
+      <button class="nav-link" data-action="m-settings" data-icon="settings">全局设置<span class="push">⌘ ,</span></button>
+      <button class="nav-link" data-action="update" data-icon="update" id="m-update">更新</button>
+      <div class="rail-status"><span class="light" id="m-light"></span><span id="m-connection">记录保存在本机</span>
+        <button class="icon-btn push" data-action="theme" data-icon="moon" id="m-theme" title="切换外观"></button>
+        <button class="icon-btn" data-action="lock" data-icon="lock" title="隐藏并退出同桌"></button></div>
+    </div>
+  </aside>
+  <section class="m-desk">
+    <header class="m-header">
+      <button class="icon-btn rail-open" data-icon="leftPanel" data-action="m-rail" title="研讨列表"></button>
+      <div class="m-title"><button id="m-title" data-action="m-rename">新研讨</button><span id="m-state"></span></div>
+      <button class="icon-btn" data-icon="search" title="搜索本场原文" data-action="m-search"></button>
+      <button class="icon-btn" data-icon="more" title="更多操作" data-action="m-more" id="m-more"></button>
+      <button class="icon-btn" data-icon="rightPanel" title="研讨侧栏" data-action="m-panel" id="m-panel-button"></button>
+      <div id="m-menu" class="drop" hidden></div>
+    </header>
+    <div id="m-find" hidden><input id="m-search" type="search" maxlength="140" placeholder="搜索本场发言" aria-label="搜索本场发言">
+      <span id="m-hits"></span><button class="icon-btn" data-icon="up" data-action="m-prev" title="上一处"></button>
+      <button class="icon-btn" data-icon="down" data-action="m-next" title="下一处"></button>
+      <button class="icon-btn" data-icon="x" data-action="m-search" title="关闭搜索"></button></div>
+    <div id="m-status" hidden></div>
+    <div class="stream-area">
+      <div id="m-stream" class="stream" tabindex="0" aria-label="研讨消息">
+        <div class="m-lane">
+          <div id="m-intro"></div><div id="m-posts"></div><div id="m-approval"></div>
+          <div id="m-activity" aria-live="polite"></div>
+        </div>
+      </div>
+      <button id="m-end" class="down-fab" data-action="m-bottom" data-icon="arrowDown" hidden>回到最新</button>
+    </div>
+    <div class="m-foot"><div class="m-lane">
+      <div id="m-compose" class="compose">
+        <div id="m-quote" hidden></div>
+        <textarea id="m-input" rows="2" aria-label="研讨输入" spellcheck="false" autocomplete="off" maxlength="16000"></textarea>
+        <div class="compose-controls">
+          <div id="m-targets"></div><span id="m-route"></span>
+          <span class="send-hint push">Enter 发送</span>
+          <button class="btn primary send" id="m-send" data-action="m-send" data-icon="arrowUp" title="发送"></button>
+        </div>
+      </div>
+      <div id="m-footnote"></div>
+    </div></div>
+  </section>
+  <aside class="inspector" id="m-inspector">
+    <header class="m-tabs" role="tablist" aria-label="研讨侧栏">
+      <button role="tab" aria-controls="m-minutes" data-action="m-tab" data-tab="minutes">会议纪要</button>
+      <button role="tab" aria-controls="m-stats" data-action="m-tab" data-tab="stats">统计</button>
+      <button role="tab" aria-controls="m-private" data-action="m-tab" data-tab="private">侧边对话</button>
+      <button role="tab" aria-controls="m-plan" data-action="m-tab" data-tab="plan">设置</button>
+      <button class="icon-btn close-inspector" data-icon="x" data-action="m-panel" title="收起研讨侧栏"></button>
+    </header>
+    <div class="m-scroll" role="tabpanel" tabindex="0" id="m-minutes"></div>
+    <div class="m-scroll" role="tabpanel" tabindex="0" id="m-stats" hidden></div>
+    <div id="m-private" role="tabpanel" hidden>
+      <div id="m-aside-roles" class="choices"></div>
+      <div id="m-aside-stream" tabindex="0" class="m-scroll"></div>
+      <div class="aside-foot">
+        <div class="compose"><div id="m-aside-quote" hidden></div>
+          <textarea id="m-aside" rows="2" aria-label="侧边对话输入" maxlength="16000" spellcheck="false"></textarea>
+          <div class="compose-controls"><span class="send-hint">仅此侧边会话可见</span>
+            <button class="btn primary send push" id="m-aside-send" data-action="m-aside-send" data-icon="arrowUp" title="发送侧边问题"></button></div>
+        </div>
+      </div>
+    </div>
+    <div id="m-plan" class="m-scroll" role="tabpanel" tabindex="0" hidden></div>
   </aside>
 </div>
 <div id="locked" class="locked"><div><img src="brand.svg" width="60" height="60" alt=""><h1 id="locked-title">同桌</h1><p id="locked-info">正在连接本机讨论…</p><div id="locked-controls"></div></div></div>
