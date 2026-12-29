@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 
-from agents import (CODEX, AGY, Stream, speaker_key, client_env, codex_turn, client_error, Disconnected, gemini_command,
+from agents import (CODEX, AGY, Stream, speaker_key, client_env, codex_turn, client_error, Disconnected, SignInRequired, gemini_command,
                     gemini_payload, mention_text, split_answer, system_proxy, terminate, token_usage)
 from store import DEFAULT_DIR, SESSION_ID, DeskError, private_dir, now, provider
 from releases import VERSION, PREVIEW
@@ -18,6 +18,7 @@ import recall
 import codex_history
 import gemini_recall
 import seminar_history
+import api_agents
 
 TIMEOUT=30*60  # Maximum silence during generation. RPC acknowledgements use fixed deadlines.
 
@@ -427,7 +428,7 @@ class Session:
             recent=len(job['context']['public'])-(1 if job['question'] is None else 0)
             pairs=len(job['context'].get('private',[]))
             if recent>0 or pairs:
-                label='从同桌载入 '+str(recent)+' 条群聊记录'
+                label='从 Trio 载入 '+str(recent)+' 条群聊记录'
                 if pairs:
                     label+='和 '+str(pairs)+' 组侧边问答'
                 stream.show('正在载入上下文','history',label)
@@ -462,7 +463,7 @@ class Session:
             raise DeskError(seminar_history.DENIED)
         if not isinstance(action,str) or action not in labels:
             raise DeskError('请选择查询方式。')
-        name={'desk':'同桌','codex':'Codex','gemini':'Antigravity'}[source]
+        name={'desk':'Trio','codex':'Codex','gemini':'Antigravity'}[source]
         stream.show('正在查阅 '+name+' 历史','history',labels[action])
         page=seminar_history.lookup(source,job['history'][source],args,self.store.root,job['room'],stop)
         if stop.is_set() or not self.store.history_allowed(job,source):
@@ -718,6 +719,7 @@ class Clients:
         self.sessions={}
         self.login_proc=None
         self.gemini_check=None
+        self.agent_checks={}
         self.closed=False
         self.epochs={}
 
@@ -766,11 +768,93 @@ class Clients:
             except (OSError,subprocess.TimeoutExpired):
                 return 'needed'
 
+    def check_agent(self,who,base='',model='',login=False):
+        if who not in api_agents.NAMES:
+            raise DeskError('请选择 Agent。')
+        if who=='gemini' and not login:
+            self.check_gemini()
+            return
+        if who in api_agents.API:
+            if login:
+                raise DeskError('请通过 API Key 授权。')
+            base=api_agents.endpoint(base) if who=='custom' else api_agents.DEEPSEEK
+            if not isinstance(model,str) or not model or len(model)>160:
+                raise DeskError('请先填写模型名。')
+        with self.lock:
+            if self.closed or self.agent_checks.get(who,{}).get('state') in ('checking','pending'):
+                return
+            self.agent_checks[who]=dict(state='pending' if login else 'checking')
+        def worker():
+            state='unknown'
+            try:
+                if login:
+                    if who=='codex':
+                        status=self.signin(start=True)
+                        proc=self.login_proc if status=='pending' else None
+                    else:
+                        proc=subprocess.Popen([str(AGY),'login'],env=client_env(),cwd=self.store.root,
+                            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                            start_new_session=True)
+                    if not proc or proc.wait(timeout=240):
+                        state='login' if proc else 'unavailable'
+                        return
+                    if who=='gemini':
+                        self.check_gemini()
+                        return
+                if who=='codex':
+                    status=self.signin()
+                    if status!='ready':
+                        state={'needed':'login','missing':'unavailable'}.get(status,'unknown')
+                    else:
+                        # Local token existence alone misses revoked or expired sign-ins.
+                        self.limits('codex')
+                        state='ready'
+                else:
+                    response=api_agents.request(who,base,model)
+                    state=response['state']
+            except Disconnected:
+                state='network'
+            except SignInRequired:
+                state='login'
+            except DeskError:
+                state='unknown'
+            except subprocess.TimeoutExpired:
+                state='network'
+            except OSError:
+                state='unavailable'
+            finally:
+                with self.lock:
+                    self.agent_checks[who]=dict(state=state,at=now())
+                    if who=='gemini' and state!='unknown':
+                        self.gemini_check=self.agent_checks[who]
+        threading.Thread(target=worker,daemon=True).start()
+
+    def checks(self):
+        with self.lock:
+            out=dict(self.agent_checks)
+            if self.gemini_check and out.get('gemini',{}).get('state')!='pending':
+                out['gemini']=self.gemini_check
+            return out
+
     def limits(self,role):
         from quota import read_windows
-        return read_windows(role,self.store.root)
+        try:
+            result=read_windows(role,self.store.root)
+        except SignInRequired:
+            with self.lock:
+                if self.agent_checks.get(role,{}).get('state')!='pending':
+                    self.agent_checks[role]=dict(state='login',at=now())
+            raise
+        with self.lock:
+            if result and self.agent_checks.get(role,{}).get('state')=='login':
+                self.agent_checks[role]=dict(state='ready',at=now())
+        return result
 
     def generate(self,job,report,stop):
+        if job.get('seminar') and provider(job) in api_agents.API:
+            if self.closed:
+                raise DeskError('已停止。')
+            return api_agents.generate(self.store,job,report,stop)
         key=session_key(job)
         with self.lock:
             if self.closed or stop.is_set():

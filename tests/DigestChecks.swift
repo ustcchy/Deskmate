@@ -24,6 +24,24 @@ struct DigestChecks {
         }
         precondition(DigestAPI.parse(status:200,data:Data("{}".utf8)).0 == nil)
         precondition(DigestAPI.parse(status:200,data:Data(#"{"choices":[{"finish_reason":"length","message":{"content":"incomplete"}}]}"#.utf8)).0 == nil)
+        let local=SeminarAPI(["provider":"custom","base":"http://127.0.0.1:11434/v1/chat/completions"])!
+        let official=SeminarAPI(["provider":"deepseek","base":"https://invalid.example"])!
+        precondition(official.base=="https://api.deepseek.com")
+        for unsafe in ["https://name:key@example.org/v1","http://example.org","https://example.org?key=q","https://example.org/../v1","https://example.org#k"] {
+            precondition(SeminarAPI(["provider":"custom","base":unsafe])==nil)
+        }
+        precondition(local.request(model:"demo",prompt:nil,key:nil)!.url?.path=="/v1/models")
+        let req=local.request(model:"demo",prompt:"模拟消息",key:key)!
+        precondition(req.url?.path=="/v1/chat/completions" && req.httpMethod=="POST")
+        precondition(req.value(forHTTPHeaderField:"Authorization")=="Bearer "+key)
+        precondition(!String(decoding:req.httpBody!,as:UTF8.self).contains(key))
+        let answer=SeminarAPI.parse(200,sample,model:"demo",check:false)
+        precondition(answer["text"] as? String=="本地结果" && !String(describing:answer).contains("private"))
+        precondition(SeminarAPI.parse(302,nil,model:"demo",check:true)["state"] as? String=="redirect")
+        precondition(SeminarAPI.parse(401,nil,model:"demo",check:true)["state"] as? String=="login")
+        let models=Data(#"{"data":[{"id":"demo"}]}"#.utf8)
+        precondition(SeminarAPI.parse(200,models,model:"demo",check:true)["state"] as? String=="ready")
+        precondition(SeminarAPI.parse(200,models,model:"other",check:true)["state"] as? String=="model")
         print("PASS DeepSeek outgoing schema, fixed destination, header validation, visible answer and failure handling (no network)")
     }
 }

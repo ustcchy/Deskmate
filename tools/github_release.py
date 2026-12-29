@@ -66,14 +66,14 @@ def publish():
         asset = package.with_name(ASSET)
         package.rename(asset)
         checksum = hashlib.sha256(asset.read_bytes()).hexdigest()
-        notes = (f'[下载同桌 {version} · Mac 源码安装包](https://github.com/{REPO}/releases/download/{tag}/{ASSET})\n\n'
-                 '适用于 Apple 芯片的 Mac，需 macOS 13 或更新版本。解压后双击 **安装同桌.command**。'
+        notes = (f'[下载 Trio {version} · Mac 源码安装包](https://github.com/{REPO}/releases/download/{tag}/{ASSET})\n\n'
+                 '适用于 Apple 芯片的 Mac，需 macOS 13 或更新版本。解压后双击 **安装 Trio.command**。'
                  '如果提示安装 Apple 命令行工具，装好后再双击一次。首次安装需联网下载依赖并在本机编译。'
-                 '以后可在聊天或研讨窗口点「更新」。\n\n'
+                 '以后可在研讨窗口左下角点「更新」。\n\n'
                  f'[安装与登录说明](https://github.com/{REPO}/blob/{tag}/安装说明.md)\n\n'
                  f'### 更新内容\n\n{changes.strip()}\n\nSHA-256 `{checksum}`\n')
         subprocess.run([gh, 'release', 'create', tag, str(asset), str(index), '--repo', REPO,
-                        '--verify-tag', '--latest', '--title', '同桌 ' + title, '--notes-file', '-'],
+                        '--verify-tag', '--latest', '--title', 'Trio ' + title, '--notes-file', '-'],
                        input=notes, text=True, check=True)
         print(f'https://github.com/{REPO}/releases/latest/download/{ASSET}')
         print('SHA-256', checksum)

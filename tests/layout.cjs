@@ -20,7 +20,7 @@ async function fixtureReady(){
   readline.createInterface({input:bridge.stdout}).on('line',(line)=>responseQueue.shift()(JSON.parse(line)));
 }
 async function native(data){
-  if(data.action==='seminar'&&data.op==='check_gemini'){
+  if(data.action==='seminar'&&['check_gemini','check_agent'].includes(data.op)){
     geminiCheck={state:'network',at:Date.now()};
     return {ok:true};
   }
@@ -45,7 +45,10 @@ async function native(data){
   if(data.action==='export'){exportsSeen.push(data.text);return {saved:true}}
   if(data.action==='copy'){copiesSeen.push(data.text);return {ok:true}}
   const out=await new Promise(resolve=>{responseQueue.push(resolve);bridge.stdin.write(JSON.stringify(data)+'\n')});
-  if(data.action==='sync'&&geminiCheck)out.geminiCheck=geminiCheck;
+  if(data.action==='sync'){
+    if(!process.argv.includes('trio'))out.seminarOnly=false;
+    if(geminiCheck)out.agentChecks={gemini:geminiCheck};
+  }
   return out;
 }
 function tool(role,args){
@@ -319,6 +322,27 @@ async function main(){
  }
  try{
   await page.goto(loc);await wait(270);
+  if(process.argv.includes('trio')){
+    await $('#meeting').waitFor();
+    assert(!await $('#shell').isVisible()&&!await $('#meeting .mode-switch').isVisible());
+    assert(await $('#m-stats').isVisible());assert(!await $('#m-minutes').isVisible());
+    assert.doesNotMatch(await $('#meeting').innerText(),/试用|同桌|讨论者 [AB]/);
+    assert.match(await $('#m-intro').innerText(),/Codex 和 Gemini/);
+    await snap('trio');
+    await click('[data-action=m-settings]');
+    await click('[data-page-link=custom]');
+    await $('#m-api-label').fill('Qwen');await $('#m-api-url').fill('https://example.com/v1');
+    await $('#m-api-model').fill('model-2');
+    await click('[data-page-link=general]');await $('#m-provider-b').selectOption('custom');
+    await $('#m-provider-a').selectOption('deepseek');
+    assert(!await $('#m-history-b').count());assert(!await $('#m-command-a').count());
+    await click('#modal [data-action=confirm]');await $('#modal').waitFor({state:'hidden'});
+    await click('#m-new');await page.waitForFunction(()=>document.querySelector('#m-intro').innerText.includes('DeepSeek 和 Qwen'));
+    await page.reload();await $('#m-intro h1').waitFor();
+    assert.match(await $('#m-intro').innerText(),/DeepSeek 和 Qwen/);
+    assert.deepEqual(pageErrors,[]);assert.deepEqual(external,[]);
+    console.log('PASS Trio startup, API provider setup, permissions and reload');return;
+  }
   if(!await $('#shell').isVisible())throw Error(await $('#locked-info').innerText());
   assert(!page.url().includes('#'));
   assert.deepEqual(await page.locator('.panel-tabs button').allTextContents(),['统计','思考过程','侧边对话','设置']);
@@ -335,7 +359,7 @@ async function main(){
   await click('#update');await $('#release-notes').waitFor();
   assert.match(await $('#release-notes').innerText(),/<img/);
   assert.equal(await page.locator('#release-notes img').count(),0);
-  assert.match(await $('#modal').innerText(),/试用讨论库/);
+  assert.match(await $('#modal').innerText(),/当前讨论库/);
   assert.match(await $('#modal').innerText(),/ustcchy\/Deskmate/);
   await checkSaveVisible();await snap('update');
   await resize(390,720);await checkSaveVisible();await snap('update-small');

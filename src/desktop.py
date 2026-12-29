@@ -27,7 +27,7 @@ def tools_seen(root):
 def show(st,room):
     bundle=st.root/'同桌.app'
     if not (bundle/'Contents/MacOS/Tongzhuo').is_file():
-        raise DeskError('请先打开同桌。')
+        raise DeskError('请先打开 Trio。')
     st.focus(room)
     subprocess.run(['/usr/bin/open',str(bundle)],stdin=subprocess.DEVNULL,
                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=8,
@@ -53,9 +53,15 @@ def dispatch(st,p,runner=None,models=None):
         op=p.get('op')
         if op=='select':
             meeting.select(p.get('mode'),room)
+        elif op in ('check_agent','login_agent'):
+            if not runner or not runner.clients:
+                raise DeskError('请在 Trio 应用中检查连接。')
+            runner.clients.check_agent(p.get('provider'),p.get('base',''),p.get('model',''),op=='login_agent')
+        elif op=='members':
+            meeting.members(room,p.get('revision'),p.get('people'))
         elif op=='check_gemini':
             if not runner or not runner.clients:
-                raise DeskError('请在同桌应用中检查 Antigravity 连接。')
+                raise DeskError('请在 Trio 应用中检查 Antigravity 连接。')
             runner.clients.check_gemini()
         elif op=='history_choices':
             return {'choices':seminar_history.choices(p.get('source'),st.root,room)}
@@ -89,6 +95,9 @@ def dispatch(st,p,runner=None,models=None):
     if act=='sync':
         selected=st.take_focus() if p.get('take_focus') is True else ''
         out=st.snapshot(selected or room,0 if selected else p.get('known'),p.get('incremental') is True)
+        out['seminarOnly']=True
+        if runner and runner.clients and hasattr(runner.clients,'checks'):
+            out['agentChecks']=runner.clients.checks()
         out['installed']=(st.root/'installed.json').is_file()
         out['appVersion']=releases.PRODUCT_VERSION
         out['packageVersion']=releases.VERSION
@@ -120,7 +129,7 @@ def dispatch(st,p,runner=None,models=None):
         return {'projects':codex_history.projects()}
     if act=='codex_login':
         if not runner or not runner.clients:
-            raise DeskError('请在同桌应用中登录。')
+            raise DeskError('请在 Trio 应用中登录。')
         return {'login':runner.clients.signin(start=p.get('start') is True)}
     if act=='preferences':
         st.set_preferences(p,validate(p.get('profiles'),models or catalog(),allow_pair=False))
@@ -212,7 +221,7 @@ def prepare_update(st, request, expected=None):
     except releases.ReleaseError as exc:
         raise DeskError(str(exc)) from exc
     except PermissionError as exc:
-        raise DeskError('无法读取更新目录。请检查 ~/Applications/同桌 的访问权限。') from exc
+        raise DeskError('无法读取更新目录。请检查应用目录的访问权限。') from exc
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         raise DeskError('新版应用未通过完整性检查，已保留当前窗口。') from exc
     if not version:
@@ -265,6 +274,8 @@ def serve(st,runner,models,offline=False):
                 result={'updating':bool(update),'version':update or releases.VERSION}
             else:
                 result=dispatch(st,request,runner,models)
+                if offline and action=='sync':
+                    result['seminarOnly']=False  # Exercise the preserved chat interface in native regression tests.
         except (DeskError,releases.ReleaseError) as e:
             result={'error':str(e)}
         except (ValueError,TypeError,UnicodeError,OverflowError,RecursionError):

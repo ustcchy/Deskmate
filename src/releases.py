@@ -24,7 +24,11 @@ PREVIEW = IDENTIFIER == 'local.tongzhuo.Desk.Preview'
 def release_dir(home):
     # The checkout and any manually copied app may be inside Documents.
     # Neither location is a source of installed builds or receipts.
-    return home / "Applications" / ("同桌试用" if PREVIEW else "同桌")
+    legacy = home / "Applications" / ("同桌试用" if PREVIEW else "同桌")
+    # Updates from 4.1 use that release's builder, filename and signed receipt.
+    if os.path.lexists(legacy):
+        return legacy
+    return home / "Applications" / ("Trio Local" if PREVIEW else "Trio")
 
 
 DIST = release_dir(Path.home())
@@ -43,12 +47,13 @@ def version_key(label):
 
 def bundle(folder, label):
     version_key(label)
-    return folder / f"同桌 {label}.app"
+    name = "同桌" if DIST.name in ("同桌", "同桌试用") else "Trio"
+    return folder / f"{name} {label}.app"
 
 
 def _local(path, directory):
     if path == DIST and path.parent.is_symlink():
-        raise ReleaseError("同桌的应用程序目录不能使用符号链接。")
+        raise ReleaseError("Trio 的应用程序目录不能使用符号链接。")
     info = path.lstat()
     kind = stat.S_ISDIR if directory else stat.S_ISREG
     if not kind(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
@@ -58,7 +63,7 @@ def _local(path, directory):
 def build_target(label=VERSION):
     """Only the builder creates the user's install directory."""
     if DIST.parent.is_symlink() or DIST.is_symlink():
-        raise ReleaseError("同桌的安装目录不能使用符号链接。")
+        raise ReleaseError("Trio 的安装目录不能使用符号链接。")
     DIST.mkdir(mode=0o700, parents=True, exist_ok=True)
     _local(DIST, True)
     records = DIST / ".releases"
@@ -76,14 +81,14 @@ def _fingerprint(app, label):
     if (info.get("CFBundleIdentifier") != IDENTIFIER or info.get("CFBundleShortVersionString") != label
             or info.get("CFBundleExecutable") != "Tongzhuo" or info.get("CFBundlePackageType") != "APPL"
             or not os.access(app / "Contents/MacOS/Tongzhuo", os.X_OK)):
-        raise ReleaseError("更新包与同桌的应用标识或版本不符。")
+        raise ReleaseError("更新包与 Trio 的应用标识或版本不符。")
     subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", app],
                    capture_output=True, check=True, timeout=20)
     meta = subprocess.run(["/usr/bin/codesign", "-d", "--verbose=4", app],
                           capture_output=True, check=True, timeout=5)
     digest = re.search(rb"^CandidateCDHashFull sha256=([0-9a-f]{64})$", meta.stderr, re.M)
     if not digest:
-        raise ReleaseError("无法读取同桌的本机签名。")
+        raise ReleaseError("无法读取 Trio 的本机签名。")
     return digest[1]
 
 
@@ -143,7 +148,7 @@ def latest(folder, newer_than=None, *, missing_ok=False):
     except FileNotFoundError as exc:
         if missing_ok:
             return None
-        raise ReleaseError("没有找到本机构建记录。请先运行 make build 安装同桌。") from exc
+        raise ReleaseError("没有找到本机构建记录。请先运行 make build 安装 Trio。") from exc
     floor = version_key(newer_than) if newer_than else (-1,)
     candidates = []
     for record in records.iterdir():
@@ -236,9 +241,9 @@ if __name__ == "__main__":
         elif sys.argv[1:] == ["open"]:
             label = latest(DIST)
             if label is None:
-                raise ReleaseError("尚未构建同桌，请先运行 make build。")
+                raise ReleaseError("尚未构建 Trio，请先运行 make build。")
             launch(bundle(DIST, label))
         else:
             raise SystemExit("用法：releases.py target | register | verify | open")
     except (ReleaseError, OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise SystemExit("无法登记或打开同桌，请检查本机构建及签名。 " + str(exc))
+        raise SystemExit("无法登记或打开 Trio，请检查本机构建及签名。 " + str(exc))

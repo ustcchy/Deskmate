@@ -177,7 +177,7 @@ class SourceUpdate(unittest.TestCase):
     def test_preview_uses_separate_target_and_receipts(self):
         with patch.object(releases, 'PREVIEW', True):
             preview = releases.release_dir(self.root)
-        self.assertEqual(preview, self.root / 'Applications/同桌试用')
+        self.assertEqual(preview, self.root / 'Applications/Trio Local')
         with patch.object(releases, 'DIST', preview):
             releases.build_target()
             self.assertFalse(self.dist.exists())

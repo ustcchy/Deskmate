@@ -1,5 +1,7 @@
 """First install and upgrade from a simulated GitHub response. No launch, real accounts or network."""
 import hashlib
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
 import os
@@ -37,6 +39,44 @@ def snapshot(version):
     return data.getvalue()
 
 
+def check_transport(resources):
+    """Use the packaged native worker with a loopback-only OpenAI-compatible fixture."""
+    events=[]
+    class Local(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+        def reply(self,data):
+            encoded=json.dumps(data).encode()
+            self.send_response(200)
+            self.send_header('Content-Type','application/json')
+            self.send_header('Content-Length',str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+        def do_GET(self):
+            events.append((self.path,'Authorization' in self.headers))
+            self.reply(dict(data=[dict(id='demo')]))
+        def do_POST(self):
+            payload=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            events.append((self.path,payload['model'],payload['messages']))
+            self.reply(dict(choices=[dict(finish_reason='stop',message=dict(content='本机确认',reasoning_content='private'))],
+                            usage=dict(prompt_tokens=5,completion_tokens=3,total_tokens=8)))
+    with HTTPServer(('127.0.0.1',0),Local) as local:
+        worker=threading.Thread(target=local.serve_forever,daemon=True)
+        worker.start()
+        try:
+            import api_agents
+            assert Path(api_agents.__file__).parent==resources
+            base=f'http://127.0.0.1:{local.server_port}/v1'
+            assert api_agents.request('custom',base,'demo')==dict(state='ready')
+            answer=api_agents.request('custom',base,'demo','完全模拟')
+            assert answer['text']=='本机确认' and answer['usage']['total_tokens']==8 and 'private' not in str(answer)
+            assert events==[('/v1/models',False),('/v1/chat/completions','demo',[dict(role='user',content='完全模拟')])]
+        finally:
+            local.shutdown()
+            worker.join()
+    print('PASS packaged API transport, loopback fixture only',flush=True)
+
+
 def exercise(home):
     os.environ['HOME'] = str(home)
     sys.path.insert(0, str(ROOT / 'tools'))
@@ -44,7 +84,7 @@ def exercise(home):
     zip_path = pack(home)
     with zipfile.ZipFile(zip_path) as z:
         assert z.testzip() is None
-        entry = z.getinfo(zip_path.stem + '/安装同桌.command')
+        entry = z.getinfo(zip_path.stem + '/安装 Trio.command')
         assert (entry.external_attr >> 16) & 0o111
         assert all(p.startswith(zip_path.stem + '/') for p in z.namelist())
         z.extractall(home)
@@ -54,7 +94,7 @@ def exercise(home):
     import updater
     if not (ROOT / '.runtime/agy').is_file():
         raise SystemExit('请先用 make prepare 准备构建依赖。')
-    assert releases.DIST == home / 'Applications/同桌'
+    assert releases.DIST == home / 'Applications/Trio'
     assert releases.HERE == kit / 'src'
 
     def local_cli(manifest, target, env):
@@ -82,6 +122,7 @@ def exercise(home):
     import releases
     import updater
     assert releases.CURRENT == app
+    check_transport(resources)
     version = '.'.join(map(str, (*releases.version_key(releases.VERSION)[:2],
                                   releases.version_key(releases.VERSION)[2]+1)))
     archive = snapshot(version)

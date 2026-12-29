@@ -58,7 +58,7 @@ def meeting(job,report,stop):
         return '','这是仅在侧边可见的核验建议。'
     if role=='scribe':
         msg=data['public'][0]
-        note=dict(a='A 建议按配对样本计算差异及置信区间。',b='B 要求区分样本变动和重复运行的波动。',chair='主持人明确了评测目标与下一步安排。',system='按安排继续独立复核。',me='用户补充了核验要求。')[msg['sender']]
+        note=dict(a='议题 1：建议按配对样本计算差异及置信区间。',b='要求区分样本变动和重复运行的波动。',chair='主持人明确了评测目标与下一步安排。',system='按安排继续独立复核。',me='用户补充了核验要求。')[msg['sender']]
         return '',json.dumps(dict(seq=msg['seq'],note=note))
     if role=='chair':
         if not data.get('state')=='live':
@@ -72,7 +72,7 @@ def meeting(job,report,stop):
             decision=dict(action='finish',message='两位已完成交叉核验。建议使用配对对照，单独报告重复测量误差。',
                           report='## 结论与依据\n采用配对样本 [#2] 和三次独立重复 [#3]。\n\n## 局限与分歧\n重复次数仍需试验确定。\n\n## 后续建议\n先做小规模验证。')
         else:
-            decision=dict(action='discuss',message='请围绕配对样本与重复测量，依次核查另一份初稿。',order=['a','b'])
+            decision=dict(action='discuss',title='配对样本与重复测量',message='请围绕配对样本与重复测量，依次核查另一份初稿。',order=['a','b'])
         return '',json.dumps(decision,ensure_ascii=False)
     if task=='draft':
         if role=='a':return '','建议固定输入样本，在同一组样本上计算差值。**主要指标**用配对误差，同时保留置信区间。'

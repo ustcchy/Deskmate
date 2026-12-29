@@ -71,7 +71,7 @@ private final class DeskPipe {
                 let object=try JSONSerialization.jsonObject(with:line)
                 DispatchQueue.main.async { reply(object,nil) }
             } catch {
-                DispatchQueue.main.async { reply(nil,"同桌本机进程无法响应。") }
+                DispatchQueue.main.async { reply(nil,"Trio 本机进程无法响应。") }
             }
         }
     }
@@ -94,8 +94,8 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         umask(0o077)
         do { try pipe.start(resources) } catch {
             let alert=NSAlert()
-            alert.messageText="同桌无法启动"
-            alert.informativeText="请检查本机 /usr/bin/python3 是否可用，以及同桌应用是否完整。"
+            alert.messageText="Trio 无法启动"
+            alert.informativeText="请检查本机 /usr/bin/python3 是否可用，以及 Trio 应用是否完整。"
             alert.runModal()
             NSApp.terminate(nil)
             return
@@ -119,8 +119,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         #endif
         window=NSWindow(contentRect:frame,styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         let version=Bundle.main.object(forInfoDictionaryKey:"DeskProductVersion") as? String ?? ""
-        let preview=Bundle.main.bundleIdentifier == "local.tongzhuo.Desk.Preview"
-        window.title="同桌 \(version)" + (preview ? " · 独立试用" : " · 聊天与研讨")
+        window.title="Trio \(version)"
         window.contentMinSize=NSSize(width:375,height:515)
         window.isReleasedWhenClosed=false
         window.isRestorable=false
@@ -186,6 +185,12 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
             task.standardOutput=FileHandle.nullDevice
             task.standardError=FileHandle.nullDevice
             try? task.run()
+        case "agent-console":
+            NSWorkspace.shared.open(URL(string:"https://platform.deepseek.com/api_keys")!)
+            replyHandler(["ok":true],nil)
+        case "agent-key":
+            guard let service=SeminarAPI(data) else {replyHandler(["error":"请先填写有效的 API 地址。"],nil);return}
+            service.edit(window){status in replyHandler(["status":status],nil)}
         case "deepseek":
             guard !busySaving,!organizer.busy,let room=data["room"] as? String,let ids=data["ids"] as? [Int] else {
                 replyHandler(["error":"请先完成当前整理或导出。"],nil);return
@@ -226,7 +231,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
             let stamp=DateFormatter()
             stamp.dateFormat="yyyyMMdd-HHmm"
             let markdown=data["format"] as? String == "markdown"
-            panel.nameFieldStringValue=(markdown ? "同桌-纪要-" : "同桌-讨论-")+stamp.string(from:Date())+(markdown ? ".md" : ".txt")
+            panel.nameFieldStringValue=(markdown ? "Trio-纪要-" : "Trio-讨论-")+stamp.string(from:Date())+(markdown ? ".md" : ".txt")
             panel.allowedContentTypes=[markdown ? (UTType(filenameExtension:"md") ?? .plainText) : .plainText]
             panel.title=markdown ? "导出研讨纪要" : "导出已发布的消息"
             panel.message="导出文件是明文，请选择合适的本机位置。"
@@ -260,7 +265,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
              "study","bookmark","find_messages","resume_peer","codex_login","codex_history","codex_projects":
             pipe.request(data,reply:replyHandler)
         default:
-            replyHandler(["error":"同桌不支持这个操作。"],nil)
+            replyHandler(["error":"Trio 不支持这个操作。"],nil)
         }
     }
 
@@ -274,16 +279,16 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
             item.submenu=menu
             return menu
         }
-        let app=sub("同桌")
-        app.addItem(withTitle:"关于同桌",action:#selector(NSApplication.orderFrontStandardAboutPanel(_:)),keyEquivalent:"")
-        app.addItem(withTitle:"设置…",action:#selector(appSettings),keyEquivalent:",").target=self
+        let app=sub("Trio")
+        app.addItem(withTitle:"关于 Trio",action:#selector(NSApplication.orderFrontStandardAboutPanel(_:)),keyEquivalent:"")
+        app.addItem(withTitle:"全局设置…",action:#selector(appSettings),keyEquivalent:",").target=self
         app.addItem(.separator())
-        app.addItem(withTitle:"隐藏同桌",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
-        app.addItem(withTitle:"退出同桌",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
-        let file=sub("讨论")
-        file.addItem(withTitle:"新建讨论",action:#selector(createRoom),keyEquivalent:"n").target=self
+        app.addItem(withTitle:"隐藏 Trio",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
+        app.addItem(withTitle:"退出 Trio",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        let file=sub("研讨")
+        file.addItem(withTitle:"新建研讨",action:#selector(createRoom),keyEquivalent:"n").target=self
         file.addItem(withTitle:"查找消息",action:#selector(searchRoom),keyEquivalent:"f").target=self
-        let searchAll=file.addItem(withTitle:"搜索所有讨论",action:#selector(searchDiscussions),keyEquivalent:"f")
+        let searchAll=file.addItem(withTitle:"搜索所有研讨",action:#selector(searchDiscussions),keyEquivalent:"f")
         searchAll.target=self
         searchAll.keyEquivalentModifierMask=[.command,.shift]
         file.addItem(.separator())
@@ -301,7 +306,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         windows.addItem(withTitle:"缩放",action:#selector(NSWindow.performZoom(_:)),keyEquivalent:"")
         NSApp.windowsMenu=windows
         let help=sub("帮助")
-        help.addItem(withTitle:"在原对话里使用同桌",action:#selector(helpDesk),keyEquivalent:"").target=self
+        help.addItem(withTitle:"使用 Trio 研讨",action:#selector(helpDesk),keyEquivalent:"").target=self
         help.addItem(withTitle:"隐私与存储",action:#selector(showPrivacy),keyEquivalent:"").target=self
     }
     @objc private func createRoom(){web.evaluateJavaScript("if(!document.querySelector('dialog[open]')) document.querySelector('.new')?.click()")}
@@ -395,7 +400,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         const next=await desk.postMessage({action:'sync'});
         if(!next.rooms.some(r=>r.seminar_state==='planning')||next.seminarPreferences.mode!=='seminar')
             throw Error('separate seminar state not saved');
-        document.querySelector('.m-seats [data-action=m-history]').click();
+        document.querySelector('#m-intro [data-action=m-members]').click();
         await waitFor(()=>!!get('m-read-chair'));
         if(get('m-read-chair').checked||get('m-read-scribe'))throw Error('unexpected default history');
         get('m-read-chair').click();
@@ -514,6 +519,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
 @main
 struct Tongzhuo {
 @MainActor static func main() {
+if CommandLine.arguments.dropFirst().elementsEqual(["--agent-request"]) {SeminarAPI.run();return}
 let app=NSApplication.shared
 let delegate=DeskDelegate()
 app.delegate=delegate

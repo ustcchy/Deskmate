@@ -4,8 +4,8 @@ PYTHON := /usr/bin/python3
 .PHONY: help prepare build preview share github-release verify test test-isolated test-python test-web test-native open
 help:
 	@echo "make prepare     首次下载并校验 Antigravity CLI"
-	@echo "make build       构建并登记新版本到 ~/Applications/同桌"
-	@echo "make preview     在当前项目中构建独立试用包"
+	@echo "make build       构建并登记新版本到本机应用目录"
+	@echo "make preview     在当前项目中构建独立应用"
 	@echo "make share       生成可分享的源码安装包，不含应用和个人数据"
 	@echo "make github-release  为已推送的正式标签发布 GitHub 下载包"
 	@echo "make verify      核对当前版本、签名和构建记录"
@@ -20,7 +20,7 @@ build:
 	/bin/zsh src/build.zsh
 
 preview:
-	/bin/zsh src/build.zsh --preview "同桌$$(/usr/bin/plutil -extract DeskProductVersion raw src/Info.plist)试用.app"
+	/bin/zsh src/build.zsh --preview "Trio $$(/usr/bin/plutil -extract DeskProductVersion raw src/Info.plist).app"
 
 share:
 	$(PYTHON) -IB tools/share.py
@@ -45,9 +45,10 @@ test-web:
 	node tests/layout.cjs focus
 	node tests/layout.cjs research
 	node tests/layout.cjs seminar
+	node tests/layout.cjs trio
 
 test-native:
 	/bin/zsh tests/native.zsh
 
 open:
-	./打开同桌.command
+	"./打开 Trio.command"

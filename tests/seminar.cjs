@@ -24,13 +24,15 @@ module.exports=async({page,$,click,wait,snap,resize,native,pageErrors,external,u
  await press('enter');await $('#meeting').waitFor();
  assert.equal(await $('#input').inputValue(),'聊天草稿','hidden chat draft');
  assert(!await $('#shell').isVisible());
- assert.deepEqual(await page.locator('.m-tabs [role=tab]').allTextContents(),['会议纪要','统计','侧边对话','设置']);
+ assert.deepEqual(await page.locator('.m-tabs [role=tab]').allTextContents(),['统计','会议纪要','侧边对话','研讨要求']);
  assert(!/保留的聊天/.test(await $('#m-list').innerText()));
  await press('settings');await $('#m-form').waitFor();
  await checkDialog();
  assert.equal(await $('#m-provider-b').inputValue(),'gemini');
- await press('connection');
- await page.waitForFunction(()=>document.querySelector('#m-check-status').innerText.includes('连接中断'));
+ await click('[data-page-link=gemini]');await click('[data-action=m-check][data-provider=gemini]');
+ await page.waitForFunction(()=>document.querySelector('#m-status-gemini').innerText.includes('连接中断'));
+ await click('[data-page-link=codex]');await $('#m-cap-codex').fill('设计可复现实验');
+ await snap('meeting-account');await click('[data-page-link=general]');
  assert.equal(await $('#m-provider-b').inputValue(),'gemini','no automatic provider switch');
  assert.equal(await $('#m-model-scribe').inputValue(),'gpt-6.2-sol');
  assert.equal(await $('#m-effort-scribe').inputValue(),'low');
@@ -40,7 +42,7 @@ module.exports=async({page,$,click,wait,snap,resize,native,pageErrors,external,u
  await click('#m-read-chair');
  assert.equal(await $('#m-chair-client-history').inputValue(),'all');
  assert.equal(await $('#m-chair-desk-history').inputValue(),'all');
- assert(!await $('#m-memory-chair').isChecked(),'history independent of memory');
+ assert.equal(await $('#m-memory-chair').count(),0,'combined access switch');
  await click('#m-history-chair summary');
  await $('#m-chair-client-history').selectOption('selected');await confirm();
  assert.match(await $('#modal-error').innerText(),/主持人.*尚未选择/);
@@ -58,7 +60,7 @@ module.exports=async({page,$,click,wait,snap,resize,native,pageErrors,external,u
  await $('#m-provider-b').selectOption('codex');
  assert(!await $('#m-read-b').isChecked(),'provider change must not transfer authorizations');
  await click('#m-read-a');
- await $('#m-skill-b').fill('核对实验材料与结果');
+ assert.match(await $('#m-default-b').innerText(),/设计可复现实验/);
  await resize(390,720);await checkDialog();await snap('meeting-phone-defaults');await resize(1440,900);
  await checkDialog();await snap('meeting-defaults');
  await confirm();await $('#modal').waitFor({state:'hidden'});
@@ -67,7 +69,9 @@ module.exports=async({page,$,click,wait,snap,resize,native,pageErrors,external,u
  assert.equal(await $('#m-input').inputValue(),'第一条草稿','carry draft into the first room');
  await $('#m-input').fill('');await clearToast();
  await check();await snap('meeting-start');
- await click('.m-seats [data-action=m-history]');
+ await click('#m-intro [data-action=m-members]');
+ assert.equal(await $('#m-skill-b').inputValue(),'设计可复现实验');
+ await $('#m-skill-b').fill('核对实验材料与结果');
  assert(await $('#m-read-chair').isChecked());
  assert.equal(await $('#m-chair-client-history').inputValue(),'selected');
  await click('#m-history-chair summary');
@@ -77,8 +81,8 @@ module.exports=async({page,$,click,wait,snap,resize,native,pageErrors,external,u
  await press('settings');
  assert(await $('#m-read-a').isChecked(),'local override did not modify future defaults');
  await click('#modal [data-action=cancel]');await $('#modal').waitFor({state:'hidden'});
- await click('#m-intro [data-action=m-example]:last-child');
- assert.match(await $('#m-input').inputValue(),/都用 Codex/);
+ await click('#m-intro [data-action=m-example][data-text*="方案"]');
+ assert.match(await $('#m-input').inputValue(),/Codex A.*Codex B/);
  await $('#m-input').fill('帮我比较两种方法的评测结果');
  await press('send');
  await $(action('start')).waitFor({timeout:6800});
@@ -86,8 +90,26 @@ module.exports=async({page,$,click,wait,snap,resize,native,pageErrors,external,u
  await resize(390,720);await check();await snap('meeting-phone-confirm');await resize(1440,900);
  assert.match(await $('#m-approval').innerText(),/核对实验材料与结果/);
  assert.match(await $('#m-approval').innerText(),/Codex 1 个项目/);
+ for(const [w,h] of [[1440,900],[390,720]]){
+   await resize(w,h);
+   await page.evaluate(()=>{const stream=document.querySelector('#m-stream');stream.scrollTop=stream.scrollHeight});
+   await $('#m-input').fill('长段落模拟多行输入与换行。\n'.repeat(65));
+   assert(await page.evaluate(()=>{
+     const stream=document.querySelector('#m-stream'),entry=document.querySelector('#m-input');
+     const end=document.querySelector('[data-action=m-start]').getBoundingClientRect().bottom;
+     return stream.scrollHeight-stream.clientHeight-stream.scrollTop<3 &&
+       stream.getBoundingClientRect().bottom<=entry.getBoundingClientRect().top &&
+       end<=entry.getBoundingClientRect().top && entry.clientHeight<innerHeight*.25 && entry.scrollHeight>entry.clientHeight;
+   }),'growing editor leaves the latest content visible');
+   await page.evaluate(()=>document.querySelector('#m-stream').scrollTop=0);
+   await $('#m-input').fill('换行。\n'.repeat(36));
+   assert(await page.evaluate(()=>document.querySelector('#m-stream').scrollTop<8),'reading position kept');
+   await $('#m-input').fill('');
+ }
+ await resize(1440,900);
  await $('#m-input').fill('研讨草稿');
  await press('start');await $('#m-status').waitFor();
+ await $('#m-stats .m-thinking').waitFor({timeout:3500});
  await tab('private');await $('#m-aside').fill('独立的侧边草稿');
  await press('exit');await $('#shell').waitFor();
  assert.equal(await $('#input').inputValue(),'聊天草稿');
@@ -110,10 +132,16 @@ module.exports=async({page,$,click,wait,snap,resize,native,pageErrors,external,u
  await snap('meeting-live');
  await $('.m-finished').waitFor({timeout:13000});
  await page.waitForFunction(()=>document.getElementById('m-minutes').innerText.includes('已同步'),null,{timeout:8000});
- assert.equal(await page.locator('.m-note').count(),8);
+ assert.equal(await page.locator('.m-note').count(),4,'identical points grouped within this topic by author');
+ assert.equal(await page.locator('.m-note [data-seq]').count(),8,'all original comments remain accessible');
+ assert.doesNotMatch(await $('#m-minutes').innerText(),/议题 1：/);
+ assert.match(await $('#m-title').innerText(),/配对样本与重复测量/);
  assert(await firstPost.evaluate(el=>el.isConnected),'existing posts are kept as new notes and replies arrive');
  assert(!await $('#m-compose .send-hint').isVisible(),'closed drafts have no send hint');
  await check();await snap('meeting-minutes');
+ assert.match(await $('#m-minutes').innerText(),/Codex [AB]/);
+ await click('.m-chapter summary');assert(!await $('.m-note').isVisible());
+ await click('.m-chapter summary');
  await click('#m-minutes [data-seq="2"]');
  assert(await $('.selected-post').isVisible());
  await click('.m-finished [data-action=m-report]');
@@ -128,11 +156,10 @@ module.exports=async({page,$,click,wait,snap,resize,native,pageErrors,external,u
  await tab('private');assert.match(await $('#m-aside-stream').innerText(),/仅在侧边/);
  assert.doesNotMatch(await $('#m-posts').innerText(),/仅在侧边|独立的侧边/);
  await tab('stats');await check();await snap('meeting-stats');
+ assert.equal(await page.locator('#m-stats .m-thinking').count(),0);
  await tab('plan');await check();await snap('meeting-plan');
- await click('#m-plan [data-action=m-history]');
- assert(!await $('#m-read-a').isChecked(),'local switch persisted');
- await click('#m-read-chair');await confirm();await $('#modal').waitFor({state:'hidden'});
- assert.doesNotMatch(await $('#m-plan').innerText(),/Codex 1 个项目/);
+ assert.equal(await page.locator('[data-action=m-history]').count(),0);
+ assert.match(await $('#m-plan').innerText(),/Codex 1 个项目/);
  const btn=await $('#m-update').boundingBox();assert(btn.x<250&&btn.y>500);
  await click('#m-theme');await wait(120);await snap('meeting-dark');await click('#m-theme');
  await resize(1050,690);await check();await press('panel');await check();

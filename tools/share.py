@@ -13,8 +13,8 @@ def pack(output):
     version = plistlib.loads((ROOT / 'src/Info.plist').read_bytes())['CFBundleShortVersionString']
     if not re.fullmatch(r'[0-9]+\.[0-9]+(?:\.[0-9]+)?', version):
         raise ValueError('无法确认安装版本。')
-    name = f'同桌{version}-安装'
-    files = ['安装同桌.command', '打开同桌.command', '安装说明.md', 'CHANGELOG.md',
+    name = f'Trio-{version}-macOS'
+    files = ['安装 Trio.command', '打开 Trio.command', '安装说明.md', 'CHANGELOG.md',
              'tools/install.py', 'tools/mac.json', 'src/main.swift', 'src/DeepSeek.swift',
              'src/icon.swift', 'src/Info.plist']
     files.extend('docs/' + title + '.md' for title in

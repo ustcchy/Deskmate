@@ -18,7 +18,7 @@ if [[ "${1:-}" == "--preview" ]]; then
   preview=1
   shift
   if (( $# != 1 )); then
-    print -u2 "请指定独立试用包的输出路径。"
+    print -u2 "请指定独立应用的输出路径。"
     exit 1
   fi
 fi
@@ -28,14 +28,14 @@ else
   out="$(/usr/bin/python3 -I "$src/releases.py" target)"
 fi
 if [[ -e "$out" || -L "$out" || ( $# == 0 && -e "${out:h}/.releases/$version" ) ]]; then
-  print -u2 "同桌不会覆盖已有的应用。请指定另一个输出路径。"
+  print -u2 "Trio不会覆盖已有的应用。请指定另一个输出路径。"
   exit 1
 fi
 temp_root="${TONGZHUO_BUILD_ROOT:-${src:h}/.build/$version}"
 mkdir -p "$temp_root"
 base="$(/usr/bin/mktemp -d "$temp_root/native-XXXXXX")"
 cache="${TONGZHUO_MODULE_CACHE:-${src:h}/.build/modules}"
-app="$base/同桌.app"
+app="$base/Trio.app"
 res="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$res/app/web" "$base/Desk.iconset" "$cache" "${out:h}"
 arch_flags=(-swift-version 5 -target arm64-apple-macosx13.0 -module-cache-path "$cache")
@@ -50,7 +50,7 @@ fi
 /bin/cp "$src/Info.plist" "$app/Contents/Info.plist"
 if (( preview )); then
   /usr/bin/plutil -replace CFBundleIdentifier -string local.tongzhuo.Desk.Preview "$app/Contents/Info.plist"
-  /usr/bin/plutil -replace CFBundleDisplayName -string "同桌试用" "$app/Contents/Info.plist"
+  /usr/bin/plutil -replace CFBundleDisplayName -string "Trio" "$app/Contents/Info.plist"
 fi
 mkdir "$res/app/web/vendor"
 resource='^((web/(vendor/)?)?[a-zA-Z0-9][a-zA-Z0-9._-]*)$'
@@ -78,5 +78,5 @@ fi
 if (( $# == 0 )); then
   /usr/bin/python3 -I "$src/releases.py" register
 fi
-print "同桌已构建　$out"
+print "Trio已构建　$out"
 

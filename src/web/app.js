@@ -138,10 +138,10 @@ function setConnection(yes){
 }
 const native=window.webkit?.messageHandlers?.desk;
 async function api(action,body={}){
- if(!native)throw Error('请在 Mac 上打开同桌应用。');
+ if(!native)throw Error('请在 Mac 上打开 Trio 应用。');
  let res;
  try{res=await native.postMessage(JSON.parse(JSON.stringify({action,...body})))}
- catch(e){setConnection(false);throw Error('本机窗口连接中断。请重新打开同桌。')}
+ catch(e){setConnection(false);throw Error('本机窗口连接中断。请重新打开 Trio。')}
  if(!res)throw Error('本机数据暂时不可用。');
  if(res.error)throw Error(res.error);
  setConnection(true);return res;
@@ -150,13 +150,13 @@ function lockView(){
  seminar.reset();
  window.DeskMarkdown.clear();
  locked=true;lastSync++;clearTimeout(scheduled);key='';
- workshop.reset();readUntil.clear();session('selected',null);lastSend=null;modalTask=null;hits=[];resetDemo();document.title='同桌';drafts.clear();turns=[];sideDrafts.clear();sideRef=null;$('side-input').value='';members=[];rooms=[];messages=[];selected='';version=0;
+ workshop.reset();readUntil.clear();session('selected',null);lastSend=null;modalTask=null;hits=[];resetDemo();document.title='Trio';drafts.clear();turns=[];sideDrafts.clear();sideRef=null;$('side-input').value='';members=[];rooms=[];messages=[];selected='';version=0;
  quotas={};$('stats').replaceChildren();$('room-settings').replaceChildren();$('capabilities').replaceChildren();
  if(modal.open)modal.close();
  for(const id of ['room-list','timeline','intro','room-title','notice','modal-body','helper','people','rules','actions','toast','activity','pane-codex','pane-gemini','side-quote','side-stream','side-roles'])$(id).replaceChildren();
  $('room-title').title='';$('input').value='';$('query').value='';$('room-q').value='';$('toast').hidden=true;
  $('shell').hidden=true;$('locked').hidden=false;$('locked-title').textContent='内容已隐藏';
- $('locked-info').textContent='重新打开同桌即可查看已保存的讨论。';
+ $('locked-info').textContent='重新打开 Trio即可查看已保存的讨论。';
  $('locked-controls').innerHTML='<button class="btn outline" data-action="try">'+ic('demo')+'只看本机演示</button>';
 }
 function sizePanels(first=false){
@@ -209,7 +209,7 @@ function bottom(){
  $('stream').scrollTop=$('stream').scrollHeight;hasNew=false;updateScroll();
 }
 function setHTML(id,html){ const e=$(id);if(e._html!==html||!e.firstChild&&html){e.innerHTML=html;e._html=html;return true} }
-let firstLoad=true;
+let firstLoad=true,seminarOnly=false;
 let syncQueue=Promise.resolve();
 // A reconnect and an OS activation can arrive together. A requested room is
 // consumed once by the backend, so never let a second refresh discard it.
@@ -242,7 +242,12 @@ async function readSnapshot(force=false,initial='',refresh=false){
  const listChanged=JSON.stringify(rooms)!==JSON.stringify(chats);
  rooms=chats;
  const prefs=r.seminarPreferences;
- if(r.focus&&rooms.some(t=>t.id===r.focus))seminar.exit();
+ seminarOnly=!!r.seminarOnly;
+ qs('#meeting .mode-switch').hidden=seminarOnly;
+ if(seminarOnly){
+   if(!seminar.active||r.focus)seminar.activate(r.rooms.find(t=>t.id===r.focus&&t.seminar_state)?.id);
+   if(r.focus&&rooms.some(t=>t.id===r.focus))r.focus='';
+ }else if(r.focus&&rooms.some(t=>t.id===r.focus))seminar.exit();
  else if(r.focus||firstLoad&&prefs?.mode==='seminar')seminar.activate(r.focus);
  if(seminar.active){
    if(firstLoad){
@@ -329,10 +334,10 @@ async function init(){
  if(!native)return startDemo();
  qs('.new kbd').textContent='⌘ N';
  try{
-   key='native';locked=false;$('shell').hidden=false;$('locked').hidden=true;
-   await sync(true);watch();
+   key='native';locked=false;
+   await sync(true);$('shell').hidden=seminar.active;$('locked').hidden=true;watch();
    if(!firstLoad&&!locked)native.postMessage({action:'app-ready'}).catch(()=>{});
- }catch(e){lockView();$('locked-info').textContent=e.message+' 请重新启动同桌。'}
+ }catch(e){lockView();$('locked-info').textContent=e.message+' 请重新启动 Trio。'}
 }
 function startDemo(){
  qs('#shell .mode-switch').hidden=true;
@@ -374,7 +379,7 @@ function renderRooms(){
  if(!html&&(archiveView||q))html='<p class="empty-note">'+(q?'没有找到这个名称':'暂无归档讨论')+'</p>';
  if(!archiveView&&(!q||'演示对话'.includes(q)||sample.title.includes(q))){
     if(html)html+='<div class="room-divider"></div>';
-    html+=btn('select','demo','<div><b>演示对话</b><span>试用收发与确认</span></div>','room'+(isDemo()?' active':''),'data-id="demo"');
+    html+=btn('select','demo','<div><b>演示对话</b><span>体验收发与确认</span></div>','room'+(isDemo()?' active':''),'data-id="demo"');
  }
  if(!archiveView&&rooms.length===0&&!q&&key)html+='<p class="empty-note">新建讨论，选好两位助手即可开始。</p>';
  setHTML('room-list',html);
@@ -1567,7 +1572,7 @@ async function changeRoomProperty(r,action,value){
 
 
 function newRoom(edit=false){
- if(!key)return dialog({title:'打开同桌应用',icon:'lock',content:'<p>当前只显示独立演示。双击「打开同桌.command」创建真实讨论。</p>'});
+ if(!key)return dialog({title:'打开 Trio 应用',icon:'lock',content:'<p>当前只显示独立演示。双击「打开同桌.command」创建真实讨论。</p>'});
  const rid=selected,config=edit?room()?.profiles:defaults.profiles;
  const combo=edit?twin():'';
  const participants=(pair,chosen)=>modelHead()+roles.map(w=>modelChoice(w,chosen?.[w],pair)).join('');
@@ -1895,7 +1900,7 @@ async function pollUpdate(phase,result){
  if(modal.open&&phase.isConnected)return result;
 }
 async function installUpdate(offer){
- const phase=updateProgress('正在更新到同桌 '+offer.version,true);
+ const phase=updateProgress('正在更新到 Trio '+offer.version,true);
  const ticket=offer.ticket;
  try{
    const ready=await pollUpdate(phase,await api('update_install',{ticket,...updateContext()}));
@@ -1903,7 +1908,7 @@ async function installUpdate(offer){
    phase.textContent='正在复核本机签名和未完成的任务…';
    const result=await api('update',{ticket,...updateContext()});
    if(!result.updating)throw Error('未找到刚才确认的版本，请重新检查更新。');
-   phase.textContent='正在重启同桌 '+result.version+'…';
+   phase.textContent='正在重启 Trio '+result.version+'…';
  }catch(e){
    dialog({title:'更新未完成',icon:'info',content:`<p>${esc(e.message)}</p><p class="muted">当前窗口和讨论都已保留。</p>`});
  }
@@ -1915,13 +1920,13 @@ async function checkUpdate(phase){
    if(!result)return;
    if(result.state==='current'){
      modal.close();
-     toast((result.offline?'已是本机最新版本':'已是最新版本')+' · 同桌 '+result.version);
+     toast((result.offline?'已是本机最新版本':'已是最新版本')+' · Trio '+result.version);
      return;
    }
    if(result.state!=='offer')throw Error('请稍后重新检查更新。');
    const origin=result.sha?'GitHub · ustcchy/Deskmate · '+result.sha.slice(0,8):'本机已验证的版本';
-   const scope=result.preview?'试用版将继续使用试用讨论库，正式版不受影响。':'聊天记录、设置和登录状态会保留。';
-   dialog({title:'同桌 '+result.version+' 可更新',icon:'update',wide:true,cancel:'稍后',
+   const scope='更新后继续使用当前讨论库，保留记录和设置。';
+   dialog({title:'Trio '+result.version+' 可更新',icon:'update',wide:true,cancel:'稍后',
      content:`<div class="release-source"><b>${esc(result.current)} → ${esc(result.version)}</b><span>${esc(origin)}</span></div>
        <div id="release-notes" class="modal-copy" tabindex="0">${esc(result.notes)}</div>
        <p>${result.sha?'将下载源码，在这台 Mac 上编译并重启。':'将重启并打开本机新版。'}${scope}</p>`,
@@ -1938,11 +1943,16 @@ function updateApp(){
 }
 async function exec(action,el){
  if(action==='m-exit'){
+   if(seminarOnly)return;
    await api('seminar',{op:'select',room:isDemo()?'':selected,mode:'chat'});
    seminar.exit();await sync(true);return;
  }
  if(action==='m-enter'){saveDraft();saveSide();menusOff();closeDrawers()}
  if(action.startsWith('m-'))return seminar.act(action.slice(2),el);
+ if(seminar.active&&action==='guide')return dialog({title:'用 Trio 开始研讨',icon:'notebook',
+   content:'<p>在全局设置里登录 Agent，设置默认能力。新建研讨后，点「选择成员与分工」可以为这一场单独调整。</p><p>告诉主持人要研究的问题，确认计划后开会。开会后可请主持人改名，用 @ 点名，点纪要里的序号回到原文。</p>'});
+ if(seminar.active&&action==='privacy')return dialog({title:'隐私与存储',icon:'lock',
+   content:'<p>研讨记录保存在本机。筹备消息交给主持人，开会后共享公开材料。侧边对话只交给对应成员，不进入纪要。</p><p>启用记忆与历史后，查阅结果会发给对应服务。API 成员无法读取本机历史。请确认服务可信，密钥只在系统钥匙串中保存。</p>'});
  if(seminar.active&&['new','preferences','search','find-all'].includes(action))
    return seminar.act(({new:'new',preferences:'settings',search:'search','find-all':'filter'})[action],el);
  const who=el?.dataset.who,id=Number(el?.dataset.id),rid=el?.dataset.room||selected;
@@ -2022,7 +2032,7 @@ async function exec(action,el){
  case 'prefill':$('input').value='@'+handle(who)+' '+$('input').value;$('input').focus();composerSize();saveDraft();return;
  case 'defaults':return dialog({title:'恢复逐条确认？',icon:'shield',content:'<p>新讨论和通过「按讨论个数」或「以后都直发」启用的讨论将恢复逐条确认。单独设置的其他讨论不变。</p>',
    ok:'恢复默认',cancel:'取消',run:async()=>{await api('defaults');await sync(true);toast('已恢复默认逐条确认')}});
- case 'lock':return dialog({title:'隐藏并退出同桌？',icon:'lock',content:'<p>本窗口的输入草稿和演示内容会清空。已保存的讨论仍会保留，双击同桌即可打开。未完成的模型请求会停止，原窗口仍可收发。</p>',
+ case 'lock':return dialog({title:'隐藏并退出 Trio？',icon:'lock',content:'<p>本窗口的输入草稿和演示内容会清空。已保存的讨论仍会保留，双击 Trio 即可打开。未完成的模型请求会停止，原窗口仍可收发。</p>',
     ok:'隐藏并退出',cancel:'取消',run:async()=>{lockView();await native.postMessage({action:'quit'})}});
  }
  if(!r)throw Error('请先选择讨论。');

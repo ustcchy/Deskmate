@@ -1,4 +1,4 @@
-"""User-initiated updates for 同桌. The WebView never chooses a URL, path or command."""
+"""User-initiated updates for  Trio . The WebView never chooses a URL, path or command."""
 import hashlib
 import io
 import json
@@ -201,7 +201,7 @@ def unpack(data, root, label, sha):
     if (info.get('CFBundleShortVersionString') != label or info.get('DeskProductVersion') != label
             or info.get('CFBundleIdentifier') != 'local.tongzhuo.Desk'
             or info.get('CFBundleExecutable') != 'Tongzhuo' or info.get('CFBundlePackageType') != 'APPL'):
-        raise ReleaseError('下载的源码与同桌版本标签不符，已停止安装。')
+        raise ReleaseError('下载的源码与 Trio 版本标签不符，已停止安装。')
     minimum = info.get('LSMinimumSystemVersion')
     if version_key(minimum) > version_key(platform.mac_ver()[0]):
         raise ReleaseError(f'此版本需要 macOS {minimum} 或更高版本。')
@@ -260,7 +260,7 @@ def build(src, work, label, progress, *, upgrade):
 
 def install(label, sha, progress):
     if not releases.CURRENT or version_key(label) <= version_key(releases.VERSION):
-        raise ReleaseError('只允许在同桌应用内安装更新版本。')
+        raise ReleaseError('只允许在 Trio 应用内安装更新版本。')
     target = releases.build_target(label)
     if os.path.lexists(target) or os.path.lexists(releases.DIST / '.releases' / label):
         raise ReleaseError('本机已有同名应用或构建记录，未覆盖。请重新检查更新。')
@@ -325,7 +325,7 @@ class Updater:
         except ReleaseError as exc:
             result = dict(error=str(exc))
         except PermissionError:
-            result = dict(error='无法访问同桌安装目录，请检查权限。')
+            result = dict(error='无法访问 Trio 安装目录，请检查权限。')
         except Exception:
             result = dict(error='应用未通过完整性检查或磁盘不可用，已保留当前版本。')
         with self.lock:

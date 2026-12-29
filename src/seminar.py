@@ -4,9 +4,10 @@ import json
 import secrets
 
 import seminar_history
+import api_agents as api
 
 from store import DeskError, clean, code, flagged, get_room, now, title_str, MAX_BODY, history_scope, provider
-from seminar_protocol import (ROLES, SPEAKERS, WRITERS, LABELS, REFERENCE, addresses, unquoted,
+from seminar_protocol import (ROLES, SPEAKERS, WRITERS, labels, REFERENCE, addresses, unquoted,
                               config_patch, default_config, dumps, minute, parse_object, plan_patch, profile)
 
 # turns, attempts, turn_mentions and session_history are shared with the client runner.
@@ -102,6 +103,12 @@ class Seminar:
     def preferences(self,db):
         row=dict(db.execute('SELECT * FROM seminar_preferences').fetchone())
         row['config']=json.loads(row['config']) if row['config'] else default_config(self.catalog())
+        config=row['config']
+        if 'agents' not in config:
+            config['agents']=api.profiles()
+            for role in reversed(WRITERS):
+                person=config['people'][role]
+                config['agents'][person['provider']]['specialty']=person['specialty']
         return row
 
     def select(self,mode,rid):
@@ -137,6 +144,8 @@ class Seminar:
                         or item['provider']!=person['provider']):
                     raise DeskError('参会成员已变更，请刷新。')
                 scope=seminar_history.scopes(item['history'],person['provider'])
+                if person['provider'] in api.API and scope!=seminar_history.OFF:
+                    raise DeskError('API 成员不能读取本机历史。')
                 for cfg in (m['config'],m['proposed']):
                     if not cfg:
                         continue
@@ -167,6 +176,19 @@ class Seminar:
             epoch=json.loads(row['alerts']).get('history_'+who)
             return (member['provider']==provider(job) and source in allowed and allowed==job.get('history')
                     and row['codex_history']==seminar_history.session_key(allowed,epoch))
+
+    def members(self,rid,revision,value):
+        with self.store.db(True) as db:
+            m=current(db,rid)
+            if (m['state']!='planning' or revision!=m['revision'] or
+                    db.execute('SELECT 1 FROM messages WHERE room=?',(rid,)).fetchone()):
+                raise DeskError('成员只能在第一次发言前修改。')
+            base=m['config']
+            if not any(p['provider']=='custom' for p in base['people'].values()):
+                base=dict(base,agents=self.preferences(db)['config']['agents'])
+            m['config']=config_patch(base,dict(people=value),self.catalog())
+            m['revision']+=1
+            self.save(db,m)
 
     def create(self):
         rid,t=code(),now()
@@ -204,7 +226,7 @@ class Seminar:
             busy=self._active(db,rid,role)
             if busy:
                 delivery=('merged' if busy['state']=='queued' else
-                          'waiting' if member['provider']=='gemini' or db.execute(
+                          'waiting' if member['provider']!='codex' or db.execute(
                               "SELECT 1 FROM turn_mentions WHERE turn=? AND delivery='waiting'",(busy['id'],)).fetchone()
                           else 'pending')
                 db.execute('INSERT OR IGNORE INTO turn_mentions VALUES(?,?,?)',(busy['id'],origin,delivery))
@@ -234,7 +256,7 @@ class Seminar:
         clean(body,160000)
         if flagged(body) or flagged(reason):
             raise DeskError('消息疑似包含密钥，已拦下。请移除后重发。')
-        targets=addresses(body)-{sender}
+        targets=addresses(body,m['config'])-{sender}
         if sender=='me' or batch:
             m['alerts'].pop('stalled',None)
         if m['state']=='finished':
@@ -315,8 +337,9 @@ class Seminar:
         plan=m['plan']
         batch=get_room(db,m['room'])['seq']+1
         m['schedule']=dict(kind='draft',pending=['a','b'],batch=batch)
-        body=(f"@A @B　{message}\n\n**{topic(m)}**\n\n目标　{plan['goal']}\n\n"
-              f"A　{plan['assignments']['a']}\n\nB　{plan['assignments']['b']}\n\n请各自独立调研，在群里提交初稿，只点名主持人。")
+        names=labels(m['config'])
+        body=(f"@{names['a']} @{names['b']}　{message}\n\n**{topic(m)}**\n\n目标　{plan['goal']}\n\n"
+              f"{names['a']}　{plan['assignments']['a']}\n\n{names['b']}　{plan['assignments']['b']}\n\n请各自独立调研，在群里提交初稿，只点名主持人。")
         if plan['materials']:
             body+='\n\n**开题材料**\n\n'+plan['materials']
         return self.post(db,m,'chair',body,task='draft',batch=batch,reason=reason)
@@ -356,7 +379,7 @@ class Seminar:
             schedule['next_message']=message
             return None
         sender='chair' if reason or not schedule.get('continued') else 'system'
-        return self.post(db,m,sender,'@'+role.upper()+'　'+message,task=kind,batch=schedule['batch'],reason=reason)
+        return self.post(db,m,sender,'@'+labels(m['config'])[role]+'　'+message,task=kind,batch=schedule['batch'],reason=reason)
 
     @staticmethod
     def _done(db,t,answer=None,reply=None,error=''):
@@ -373,13 +396,13 @@ class Seminar:
             pending.remove(role)
             more=bool(pending)
             need_chair=task['kind']=='draft' or not more
-            if need_chair and 'chair' not in addresses(body):
+            if need_chair and 'chair' not in addresses(body,m['config']):
                 body='@主持人　'+body
-            if task['kind']=='draft' and addresses(body)-{'chair'}:
+            if task['kind']=='draft' and addresses(body,m['config'])-{'chair'}:
                 raise DeskError('独立初稿只允许点名主持人，请重试。')
             if not more:
                 m['schedule']={}
-            elif task['kind']!='draft' and 'chair' in addresses(body):
+            elif task['kind']!='draft' and 'chair' in addresses(body,m['config']):
                 schedule['awaiting_decision']=True
         post=self.post(db,m,role,body)
         self._done(db,t,answer=post)
@@ -420,11 +443,13 @@ class Seminar:
         if self._undelivered(db,t):
             # Nothing proposed against an outdated request may change the agenda or close the room.
             return None if action=='wait' else self.post(db,m,'system','主持人有待送达的补充，暂缓执行本次安排。')
+        if 'title' in result:
+            db.execute('UPDATE rooms SET title=? WHERE id=?',(title_str(result['title']),rid))
         if action=='permissions':
             change=config_patch(m['config'],result.get('config'),self.catalog(),True)
             if any(profile(change['people'][w])!=profile(m['config']['people'][w]) for w in ROLES):
                 raise DeskError('参会人员和模型在本场固定。')
-            if addresses(message):
+            if addresses(message,m['config']):
                 raise DeskError('请先处理最新补充，再单独申请权限变更。')
             m.update(proposed=change,revision=m['revision']+1)
             return self.post(db,m,'chair',message,reason=reason)
@@ -449,7 +474,7 @@ class Seminar:
             return self.post(db,m,'system','@主持人　按要求调取群聊原文 '+ ' '.join(
                 '[#'+str(s)+']' for s in refs if type(s) is int),refs=refs,task='read')
         if action=='wait':
-            if addresses(message) & set(WRITERS):
+            if addresses(message,m['config']) & set(WRITERS):
                 raise DeskError('等待期间无需重复点名讨论者。')
             answer=self.post(db,m,'chair',message,reason=reason) if message else None
             if active and (not m['schedule'] or m['schedule'].get('awaiting_decision')):
@@ -469,7 +494,7 @@ class Seminar:
             return self.post(db,m,'chair',message,reason=reason)
         if action=='retry':
             role=result.get('assignee')
-            if role not in WRITERS or addresses(message)-{role}:
+            if role not in WRITERS or addresses(message,m['config'])-{role}:
                 raise DeskError('请指出要重试的成员。')
             failed=db.execute("""SELECT t.*,s.kind,s.batch FROM turns t JOIN seminar_tasks s ON t.id=s.turn
                               WHERE room=? AND role=? AND question IS NULL ORDER BY t.id DESC LIMIT 1""",(rid,role)).fetchone()
@@ -481,7 +506,7 @@ class Seminar:
             if m['alerts'].get(retries):
                 raise DeskError('这项任务已补试过一次，请检查接入或手动重试。')
             m['alerts'][retries]=True
-            return self.post(db,m,'chair','@'+role.upper()+'　'+message,task=failed['kind'],batch=failed['batch'],reason=reason)
+            return self.post(db,m,'chair','@'+labels(m['config'])[role]+'　'+message,task=failed['kind'],batch=failed['batch'],reason=reason)
         if action=='topic':
             return self._drafts(db,m,message,reason)
         if m['schedule'].get('kind')=='draft':
@@ -493,7 +518,7 @@ class Seminar:
                     or any(a==b for a,b in zip(order,order[1:]))):
                 raise DeskError('请主持人明确 A、B 的交替发言顺序。')
             m['schedule']=dict(kind='speak',pending=order,batch=batch)
-            message+='\n\n发言顺序　'+' → '.join(w.upper() for w in order)
+            message+='\n\n发言顺序　'+' → '.join(labels(m['config'])[w] for w in order)
         elif action=='experiment':
             who=result.get('assignee')
             config=m['config']
@@ -504,7 +529,7 @@ class Seminar:
             m['schedule']=dict(kind='experiment',pending=[who,other],batch=batch,gpu=result.get('gpu',False))
         else:
             raise DeskError('无法识别主持人的安排，请重试。')
-        if addresses(message)-{m['schedule']['pending'][0]}:
+        if addresses(message,m['config'])-{m['schedule']['pending'][0]}:
             raise DeskError('本轮发言与安排的收件人不一致。')
         return self._dispatch(db,m,message,reason)
 
@@ -534,7 +559,7 @@ class Seminar:
                 self.save(db,m,False)
                 return 'retry'
             if who in WRITERS and not t['question'] and m['state']=='live':
-                self.post(db,m,'system',f"@主持人　{LABELS[who]} 的任务未完成。{error[:180]} 请判断如何继续。")
+                self.post(db,m,'system',f"@主持人　{labels(m['config'])[who]} 的任务未完成。{error[:180]} 请判断如何继续。")
             self._supplements(db,m,t)
         elif t['question'] is not None:
             self._done(db,t,reply=clean(body,160000))
@@ -650,9 +675,9 @@ class Seminar:
                 # The chair wrote this brief. The original is needed again only on a rebuild.
                 data['plan']={k:v for k,v in m['plan'].items() if k!='materials'}
             # Keep local project and conversation identifiers out of all model prompts.
-            brief=dict(config,people={k:{key:v for key,v in member.items() if key!='history'}
+            brief=dict(experiments=config['experiments'],gpu=config['gpu'],people={k:{key:v for key,v in member.items() if key!='history'}
                                       for k,member in config['people'].items()})
-            data.update(config=brief,authorization_pending=bool(m['proposed'] and m['started']),
+            data.update(config=brief,title=get_room(db,rid)['title'],names=labels(config),authorization_pending=bool(m['proposed'] and m['started']),
                         schedule=m['schedule'],clock=stamp(),
                         elapsed_minutes=(now()-m['started'])//60000 if m['started'] else 0,
                         quotas=self._quota(m),recorded=m['recorded'],
@@ -665,7 +690,9 @@ class Seminar:
                 data['decisions']=[dict(r) for r in db.execute("""SELECT g.seq,p.decision FROM seminar_posts p
                     JOIN messages g ON p.message=g.id WHERE g.room=? AND p.decision!='' ORDER BY g.id""",(rid,))]
             if not m['started']:
-                data['models']={k:[dict(model=x['model'],levels=x['levels']) for x in v] for k,v in self.catalog().items()}
+                data['models']={k:[dict(model=x['model'],levels=x['levels']) for x in v] for k,v in dict(self.catalog(),**api.models_for(config.get('agents',api.profiles()))).items()}
+                if config['people']['chair']['provider'] in api.API:
+                    data['replies']=[r[0] for r in db.execute("SELECT body FROM messages WHERE room=? AND sender='chair' AND status='brief' ORDER BY id DESC LIMIT 8",(rid,))][::-1]
             data['public']=[present(db,rid,mid) for mid in sorted(required)]
             db.execute('UPDATE seminar_tasks SET through_note=? WHERE turn=?',(m['recorded'],t['id']))
             return data
@@ -735,6 +762,7 @@ class Seminar:
         folder=db.execute('SELECT folder FROM workspaces WHERE room=? AND role=? AND scope=?',(rid,who,scope)).fetchone()[0]
         self.store.touch(db,rid,False)
         return dict(t,seminar=True,kind=task['kind'],profile=json.loads(t['profile']),context=data,
+                    names=labels(m['config']),api_base=m['config'].get('agents',{}).get('custom',{}).get('url','') if member['provider']=='custom' else '',
                     attempt=attempt,started=start,folder=folder,previous=previous,continuing=continuing,
                     codex_memory=codex,gemini_memory=gemini,history=allowed,history_key=key,
                     codex_history=history_scope(allowed.get('codex','off')),pure_mode=True,
@@ -764,7 +792,7 @@ class Seminar:
     def before_prompt(self,db,job):
         if not db.execute('SELECT 1 FROM attempts WHERE id=? AND ended IS NULL',(job['attempt'],)).fetchone():
             raise DeskError('任务已停止。')
-        if job['profile']['provider']=='gemini':
+        if job['profile']['provider']!='codex':
             # A message received while the CLI was connecting can join its first prompt.
             # Once generation starts there is no reliable live steer acknowledgement.
             db.execute("UPDATE turn_mentions SET delivery='pending' WHERE turn=? AND delivery='waiting'",(job['id'],))
@@ -834,7 +862,7 @@ class Seminar:
                         warnings['unknown'+key]=f'{provider} 暂时无法确认剩余额度。'
                 for t in db.execute("""SELECT id,role FROM turns WHERE room=? AND question IS NULL AND role!='scribe'
                                     AND state IN ('queued','running') AND updated<?""",(rid,now()-15*60000)):
-                    warnings['idle'+str(t['id'])]=LABELS[t['role']]+' 已有 15 分钟没有进展，请核对任务状态。'
+                    warnings['idle'+str(t['id'])]=labels(m['config'])[t['role']]+' 已有 15 分钟没有进展，请核对任务状态。'
                 if (not m['proposed'] and not alerts.get('stalled') and now()-get_room(db,rid)['updated']>15*60000
                         and not any(self._active(db,rid,w) for w in SPEAKERS)):
                     warnings['stalled']='会议已有 15 分钟没有新任务，请核对未决问题或给出收尾安排。'

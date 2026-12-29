@@ -18,7 +18,7 @@ private enum DeepSeekCredential {
         kSecAttrService as String:"local.tongzhuo.Desk.deepseek",
         kSecAttrAccount as String:"api.deepseek.com"
     ]
-    static func read() -> String? {
+    static func read(_ item:[String:Any]=item) -> String? {
         var q=item
         q[kSecReturnData as String]=true
         q[kSecMatchLimit as String]=kSecMatchLimitOne
@@ -27,9 +27,9 @@ private enum DeepSeekCredential {
               let data=result as? Data else { return nil }
         return String(data:data,encoding:.utf8)
     }
-    static func save(_ value:String) -> Bool {
+    static func save(_ value:String, to item:[String:Any]=item) -> Bool {
         var add=item
-        add[kSecAttrLabel as String]="同桌 · DeepSeek API Key"
+        add[kSecAttrLabel as String]="Trio · "+(item[kSecAttrAccount as String] as? String ?? "API")
         add[kSecValueData as String]=Data(value.utf8)
         let status=SecItemAdd(add as CFDictionary,nil)
         if status==errSecDuplicateItem {
@@ -37,7 +37,7 @@ private enum DeepSeekCredential {
         }
         return status==errSecSuccess
     }
-    static func remove() -> Bool {
+    static func remove(_ item:[String:Any]=item) -> Bool {
         let status=SecItemDelete(item as CFDictionary)
         return status==errSecSuccess || status==errSecItemNotFound
     }
@@ -98,8 +98,8 @@ enum DigestAPI {
         done(false)
         #else
         let alert=NSAlert()
-        alert.messageText="移除同桌保存的 DeepSeek 密钥？"
-        alert.informativeText="只移除同桌在系统钥匙串中的这一项。已保存的摘要仍在本机。"
+        alert.messageText="移除Trio保存的 DeepSeek 密钥？"
+        alert.informativeText="只移除Trio在系统钥匙串中的这一项。已保存的摘要仍在本机。"
         alert.addButton(withTitle:"取消")
         alert.addButton(withTitle:"移除密钥")
         alert.beginSheetModal(for:window) { result in
@@ -164,5 +164,116 @@ enum DigestAPI {
             session.finishTasksAndInvalidate()
         }
         #endif
+    }
+}
+
+// The WebView receives neither Keychain contents nor raw HTTP errors. A different base
+// URL selects a different credential, even when two services share the same host.
+struct SeminarAPI {
+    let base:String
+    let official:Bool
+    init?(_ data:[String:Any]) {
+        if data["provider"] as? String=="deepseek" {
+            official=true
+            base="https://api.deepseek.com"
+            return
+        }
+        guard data["provider"] as? String=="custom",var value=data["base"] as? String,
+              value.utf8.count<=512,
+              value.range(of:#"^https?://(?:[A-Za-z0-9.-]+|\[::1\])(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~-]+)*/?\z"#,options:.regularExpression) != nil,
+              let url=URLComponents(string:value),let host=url.host,!host.isEmpty,
+              url.scheme=="https" || ["localhost","127.0.0.1","[::1]","::1"].contains(host),
+              (1...65535).contains(url.port ?? 443),
+              !url.path.split(separator:"/").contains(where:{$0=="." || $0==".."}) else { return nil }
+        if value.hasSuffix("/") {value.removeLast()}
+        if value.hasSuffix("/chat/completions"){value.removeLast("/chat/completions".count)}
+        base=value
+        official=false
+    }
+    var credential:[String:Any] {
+        if official {return DeepSeekCredential.item}
+        return [kSecClass as String:kSecClassGenericPassword,
+                kSecAttrService as String:"local.tongzhuo.Desk.agent",
+                kSecAttrAccount as String:base]
+    }
+    @MainActor func edit(_ window:NSWindow,done:@escaping (String)->Void) {
+        let alert=NSAlert()
+        alert.messageText=official ? "DeepSeek API Key" : "自定义 API Key"
+        alert.informativeText="请确认请求地址可信。密钥将保存在 macOS 钥匙串中，仅用于下方地址。\n\n"+base
+        let field=NSSecureTextField(frame:NSRect(x:0,y:0,width:340,height:26))
+        field.placeholderString="输入新的 API Key"
+        alert.accessoryView=field
+        alert.window.initialFirstResponder=field
+        alert.addButton(withTitle:"保存密钥")
+        alert.addButton(withTitle:"取消")
+        alert.addButton(withTitle:"移除密钥")
+        alert.beginSheetModal(for:window) { answer in
+            if answer == .alertThirdButtonReturn {
+                done(DeepSeekCredential.remove(credential) ? "removed":"failed")
+            } else if answer == .alertFirstButtonReturn {
+                let key=field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+                guard (1...2048).contains(key.utf8.count),key.utf8.allSatisfy({$0>32 && $0<127}) else {done("invalid");return}
+                done(DeepSeekCredential.save(key,to:credential) ? "saved":"failed")
+            } else {done("cancelled")}
+        }
+    }
+    func request(model:String,prompt:String?,key:String?) -> URLRequest? {
+        guard let url=URL(string:base+(prompt==nil ? "/models":"/chat/completions")),
+              !model.isEmpty,model.utf8.count<=160 else {return nil}
+        var req=URLRequest(url:url,timeoutInterval:prompt==nil ? 18:600)
+        if let token=key {req.setValue("Bearer "+token,forHTTPHeaderField:"Authorization")}
+        if let text=prompt {
+            var body:[String:Any]=["model":model,"stream":false,"messages":[["role":"user","content":text]]]
+            if official {body["thinking"]=["type":"disabled"]}
+            req.httpMethod="POST"
+            req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            req.httpBody=try? JSONSerialization.data(withJSONObject:body)
+            if req.httpBody==nil {return nil}
+        }
+        return req
+    }
+    static func parse(_ status:Int,_ data:Data?,model:String,check:Bool) -> [String:Any] {
+        let failure=[401:"login",403:"login",402:"balance",429:"busy",404:"model",400:"model"]
+        guard status==200 else {
+            return ["state":failure[status] ?? ((300...399).contains(status) ? "redirect":"network")]
+        }
+        guard let data=data,data.count<=4_000_000,
+              let json=try? JSONSerialization.jsonObject(with:data) as? [String:Any] else {return ["state":"unknown"]}
+        if check {
+            guard let list=json["data"] as? [[String:Any]] else {return ["state":"unknown"]}
+            return ["state":list.contains(where:{$0["id"] as? String==model}) ? "ready":"model"]
+        }
+        guard let choice=(json["choices"] as? [[String:Any]])?.first,
+              choice["finish_reason"] as? String=="stop",
+              let message=choice["message"] as? [String:Any],let text=message["content"] as? String,
+              !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {return ["state":"partial"]}
+        var usage=[String:Int]()
+        if let counters=json["usage"] as? [String:Any] {
+            for field in ["total_tokens","prompt_tokens","completion_tokens"] {usage[field]=counters[field] as? Int}
+        }
+        return ["state":"ready","text":text,"usage":usage]
+    }
+    static func run() {
+        func write(_ value:[String:Any]) {
+            if let data=try? JSONSerialization.data(withJSONObject:value){FileHandle.standardOutput.write(data)}
+        }
+        guard let data=try? JSONSerialization.jsonObject(with:FileHandle.standardInput.readDataToEndOfFile()) as? [String:Any],
+              let service=SeminarAPI(data),let model=data["model"] as? String else {write(["state":"model"]);return}
+        let key=DeepSeekCredential.read(service.credential)
+        if service.official && key==nil {write(["state":"key"]);return}
+        let prompt=data["prompt"] as? String
+        guard let req=service.request(model:model,prompt:prompt,key:key) else {write(["state":"model"]);return}
+        let config=URLSessionConfiguration.ephemeral
+        config.httpCookieStorage=nil
+        config.urlCredentialStorage=nil
+        config.urlCache=nil
+        let session=URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
+        let completed=DispatchSemaphore(value:0)
+        session.dataTask(with:req) { bytes,response,error in
+            write(parse((response as? HTTPURLResponse)?.statusCode ?? 0,bytes,model:model,check:prompt==nil))
+            completed.signal()
+        }.resume()
+        completed.wait()
+        session.invalidateAndCancel()
     }
 }

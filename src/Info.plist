@@ -2,15 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>同桌</string>
-  <key>CFBundleDisplayName</key><string>同桌</string>
+  <key>CFBundleName</key><string>Trio</string>
+  <key>CFBundleDisplayName</key><string>Trio</string>
   <key>CFBundleIdentifier</key><string>local.tongzhuo.Desk</string>
   <key>CFBundleExecutable</key><string>Tongzhuo</string>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
   <key>CFBundleLocalizations</key><array><string>zh_CN</string></array>
-  <key>CFBundleVersion</key><string>26</string>
-  <key>CFBundleShortVersionString</key><string>4.1.1</string>
-  <key>DeskProductVersion</key><string>4.1.1</string>
+  <key>CFBundleVersion</key><string>27</string>
+  <key>CFBundleShortVersionString</key><string>4.2</string>
+  <key>DeskProductVersion</key><string>4.2</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>Desk.icns</string>
@@ -18,6 +18,6 @@
   <key>LSMultipleInstancesProhibited</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSHumanReadableCopyright</key><string>同桌 · Codex 与 Gemini</string>
+  <key>NSHumanReadableCopyright</key><string>Trio · Multi-agent seminars</string>
 </dict>
 </plist>

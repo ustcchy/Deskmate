@@ -5,7 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'; worker-src 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
-<title>同桌 · 公共聊天</title>
+<title>Trio · 研讨</title>
 <link rel="icon" href="brand.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="markdown.css">
@@ -22,7 +22,7 @@
 <div class="shell" id="shell" hidden>
   <button class="scrim" id="scrim" data-action="close-drawers" tabindex="-1" aria-label="收起面板"></button>
   <aside id="rail" class="rail">
-    <div class="brand"><img src="brand.svg" alt="" width="34" height="34"><span>同桌</span><small id="app-version"></small>
+    <div class="brand"><img src="brand.svg" alt="" width="34" height="34"><span>Trio</span><small id="app-version"></small>
       <button class="icon-btn rail-close" data-icon="leftPanel" data-action="sidebar" title="收起讨论列表"></button></div>
     <div class="mode-switch" role="group" aria-label="工作模式">
       <button aria-pressed="true" data-icon="bubble">聊天</button>
@@ -42,7 +42,7 @@
       </div>
       <div class="rail-status"><span id="local-light" class="light"></span><span id="local-text">本机运行</span>
         <button data-action="theme" data-icon="moon" title="切换为深色" class="icon-btn push" id="theme"></button>
-        <button data-action="lock" data-icon="lock" title="隐藏并退出同桌" class="icon-btn" id="lock"></button>
+        <button data-action="lock" data-icon="lock" title="隐藏并退出Trio" class="icon-btn" id="lock"></button>
       </div>
     </div>
   </aside>
@@ -137,7 +137,7 @@
 <div id="meeting" class="shell" hidden>
   <button class="scrim" data-action="m-close" aria-label="关闭面板" tabindex="-1"></button>
   <aside class="rail" id="m-rail">
-    <div class="brand"><img src="brand.svg" alt="" width="34" height="34"><span>同桌</span><small id="m-version"></small>
+    <div class="brand"><img src="brand.svg" alt="" width="34" height="34"><span>Trio</span><small id="m-version"></small>
       <button class="icon-btn" data-action="m-rail" data-icon="leftPanel" title="收起研讨列表"></button></div>
     <div class="mode-switch" role="group" aria-label="工作模式">
       <button data-action="m-exit" data-icon="bubble" aria-pressed="false">聊天</button>
@@ -153,7 +153,7 @@
       <button class="nav-link" data-action="update" data-icon="update" id="m-update">更新</button>
       <div class="rail-status"><span class="light" id="m-light"></span><span id="m-connection">记录保存在本机</span>
         <button class="icon-btn push" data-action="theme" data-icon="moon" id="m-theme" title="切换外观"></button>
-        <button class="icon-btn" data-action="lock" data-icon="lock" title="隐藏并退出同桌"></button></div>
+        <button class="icon-btn" data-action="lock" data-icon="lock" title="隐藏并退出Trio"></button></div>
     </div>
   </aside>
   <section class="m-desk">
@@ -194,14 +194,14 @@
   </section>
   <aside class="inspector" id="m-inspector">
     <header class="m-tabs" role="tablist" aria-label="研讨侧栏">
-      <button role="tab" aria-controls="m-minutes" data-action="m-tab" data-tab="minutes">会议纪要</button>
       <button role="tab" aria-controls="m-stats" data-action="m-tab" data-tab="stats">统计</button>
+      <button role="tab" aria-controls="m-minutes" data-action="m-tab" data-tab="minutes">会议纪要</button>
       <button role="tab" aria-controls="m-private" data-action="m-tab" data-tab="private">侧边对话</button>
-      <button role="tab" aria-controls="m-plan" data-action="m-tab" data-tab="plan">设置</button>
+      <button role="tab" aria-controls="m-plan" data-action="m-tab" data-tab="plan">研讨要求</button>
       <button class="icon-btn close-inspector" data-icon="x" data-action="m-panel" title="收起研讨侧栏"></button>
     </header>
-    <div class="m-scroll" role="tabpanel" tabindex="0" id="m-minutes"></div>
-    <div class="m-scroll" role="tabpanel" tabindex="0" id="m-stats" hidden></div>
+    <div class="m-scroll" role="tabpanel" tabindex="0" id="m-minutes" hidden></div>
+    <div class="m-scroll" role="tabpanel" tabindex="0" id="m-stats"></div>
     <div id="m-private" role="tabpanel" hidden>
       <div id="m-aside-roles" class="choices"></div>
       <div id="m-aside-stream" tabindex="0" class="m-scroll"></div>
@@ -216,9 +216,9 @@
     <div id="m-plan" class="m-scroll" role="tabpanel" tabindex="0" hidden></div>
   </aside>
 </div>
-<div id="locked" class="locked"><div><img src="brand.svg" width="60" height="60" alt=""><h1 id="locked-title">同桌</h1><p id="locked-info">正在连接本机讨论…</p><div id="locked-controls"></div></div></div>
+<div id="locked" class="locked"><div><img src="brand.svg" width="60" height="60" alt=""><h1 id="locked-title">Trio</h1><p id="locked-info">正在连接本机讨论…</p><div id="locked-controls"></div></div></div>
 <div class="toast" role="status" id="toast" hidden></div>
 <dialog id="modal" aria-labelledby="dialog-title"><div id="modal-body"></div></dialog>
-<noscript>请启用浏览器 JavaScript 查看同桌。页面资源均在本机。</noscript>
+<noscript>请启用浏览器 JavaScript 查看Trio。页面资源均在本机。</noscript>
 </body>
 </html>

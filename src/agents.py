@@ -83,9 +83,9 @@ def history_instructions(job):
                 text+=('用 read_codex_history 查 Codex 项目。若用户要求含侧边对话，'
                        '用 sides 加主对话 threadId 列出所有侧聊，再逐个 read。')
             if 'desk' in sources:
-                text+='用 read_desk_history 查同桌其他讨论的公开记录。'
+                text+='用 read_desk_history 查 Trio 其他讨论的公开记录。'
         else:
-            available='、'.join(k+('（Antigravity 桌面问答索引，可能滞后）' if k=='gemini' else '（同桌的公开讨论）') for k in sources)
+            available='、'.join(k+('（Antigravity 桌面问答索引，可能滞后）' if k=='gemini' else '（Trio 的公开讨论）') for k in sources)
             text+=('只读历史来源有 '+available+'。需要查询时，唯一例外是先单独输出 JSON '
                    '{"history":{"source":"'+next(iter(sources))+'","action":"threads","query":"标题关键词"}}。'
                    'threads 查标题，search 查正文，read 传 threadId 读正文并省略 query。可选 includeArchived 布尔值和 cursor。'
@@ -293,14 +293,21 @@ class Disconnected(DeskError):
     """Transient transport failure. Authentication, quota and response errors are excluded."""
 
 
+class SignInRequired(DeskError):
+    """A locally cached identity failed authentication at the provider."""
+
+
 def client_error(raw,role):
     label=LABELS[role]
     if role=='gemini' and re.search(r'EOF|TLS handshake|connection reset|failure.*verify saved credentials|could not verify saved credentials.*(?:timeout|connect)',raw,re.I):
         return Disconnected('Antigravity 连接中断，登录状态尚未确认。请检查网络和代理后重试。')
+    # An expired token may be reported as "failed to read rate limits: 401".
+    if role=='codex' and re.search(r'\b401\b|token.*(?:expired|revoked|reused)|unauthenticated|not logged',raw,re.I):
+        return SignInRequired('Codex 登录已失效，请在「全局设置 → Codex」重新登录。')
     if re.search('quota|rate limit|usage limit|resource_exhausted|too many requests|429',raw,re.I):
         return DeskError(label+' 额度不足或请求过于频繁，请稍后重试。')
     if re.search('401|403|unauthenticated|not logged|login|log in|sign in|authentication|unauthorized|permission_denied',raw,re.I):
-        return DeskError('请在全局设置中登录同桌专用的 Codex，并核对模型权限。' if role=='codex' else '请检查 Antigravity 的登录状态和模型权限，再重试。')
+        return DeskError('请在「全局设置 → Codex」检查登录和模型权限。' if role=='codex' else '请检查 Antigravity 的登录状态和模型权限，再重试。')
     if re.search('invalid model|not supported|unknown model|model_not_found|unsupported|not recognized|invalid value',raw,re.I):
         return DeskError(label+' 当前无法使用所选型号或强度，请在设置中更换后重试。')
     if re.search('network|connect|dns|proxy|timeout|timed out|resolve|stream disconnected',raw,re.I):

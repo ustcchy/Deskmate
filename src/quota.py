@@ -101,7 +101,7 @@ class Quotas:
     def completed(self,who):
         # Refresh a previously opened meter. Never block replies on a quota read.
         with self.lock:
-            if self.cache[who] and now()-self.cache[who].get('checked',0)>8000:
+            if who in self.cache and self.cache[who] and now()-self.cache[who].get('checked',0)>8000:
                 self._schedule(who)
 
     def check(self,rules,stop):

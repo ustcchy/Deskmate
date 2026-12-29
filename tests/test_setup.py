@@ -5,7 +5,9 @@ from unittest.mock import patch
 BASE=Path(__file__).resolve().parents[1]
 SRC=BASE/'src'
 VERSION=plistlib.loads((SRC/'Info.plist').read_bytes())['CFBundleShortVersionString']
-PKG=Path(os.environ.get('TEST_BUNDLE',str(Path.home()/'Applications/同桌'/f'同桌 {VERSION}.app'))).absolute()
+DIST=Path.home()/'Applications'
+APP=DIST/'同桌'/f'同桌 {VERSION}.app' if (DIST/'同桌').exists() else DIST/'Trio'/f'Trio {VERSION}.app'
+PKG=Path(os.environ.get('TEST_BUNDLE',str(APP))).absolute()
 CODEX=shutil.which('codex')
 class Installation(unittest.TestCase):
     def setUp(self):
