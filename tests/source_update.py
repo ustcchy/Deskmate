@@ -92,10 +92,16 @@ def exercise(home):
             blob = b'blob %d\0' % len(body) + body
             tree.append(dict(path=name.split('/', 1)[1], sha=hashlib.sha1(blob).hexdigest(),
                              type='blob', mode='100644'))
+    limited = '--limited-api' in sys.argv
     urls = []
 
     def fixture(url, *_):
         urls.append(url)
+        if limited and url.startswith('https://api.github.com/'):
+            raise updater.GitHubUnavailable('模拟 GitHub 查询限流')
+        if limited and url == updater.RELEASE_INDEX:
+            return json.dumps(dict(repository=updater.REPO, version=version, commit=SHA,
+                                   tree=tree, truncated=False)).encode()
         if url.startswith('https://api.github.com/repos/ustcchy/Deskmate/tags?'):
             return json.dumps([dict(name='v'+version, commit=dict(sha=SHA))]).encode()
         if url == f'https://raw.githubusercontent.com/ustcchy/Deskmate/{SHA}/CHANGELOG.md':
@@ -136,10 +142,13 @@ def exercise(home):
         session.start()
         offer = finish()
         assert offer['version'] == version and '测试内容' in offer['notes']
-        assert len(urls) == 2 and not releases.bundle(releases.DIST, version).exists()
+        assert len(urls) == (3 if limited else 2) and not releases.bundle(releases.DIST, version).exists()
         session.start(offer['ticket'])
         assert finish()['state'] == 'ready'
-        assert session.confirmed(offer['ticket']) == version and len(urls) == 5
+        assert session.confirmed(offer['ticket']) == version and len(urls) == (8 if limited else 5)
+        if limited:
+            assert urls.count(updater.RELEASE_INDEX) == 3
+            print('PASS GitHub release index used for check, recheck and source verification')
     new = releases.verified(releases.DIST, version)
     assert not list(releases.DIST.glob('.update-*'))
     assert releases.verified(releases.DIST, releases.VERSION) == app

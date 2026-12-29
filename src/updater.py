@@ -22,6 +22,11 @@ from releases import ReleaseError, version_key
 REPO = 'ustcchy/Deskmate'
 MIB = 1024 * 1024
 NETWORK = '未能连接 GitHub，请检查网络或系统代理后重试。'
+RELEASE_INDEX = f'https://github.com/{REPO}/releases/latest/download/Deskmate-update.json'
+
+
+class GitHubUnavailable(ReleaseError):
+    """Transport or HTTP failure, distinct from a failed integrity check."""
 
 
 def environment():
@@ -31,10 +36,13 @@ def environment():
 
 
 def download(url, limit, seconds=15):
-    """Use system TLS and no user curl configuration, cookies, redirects or credentials."""
+    """Use system TLS, no user curl configuration, cookies or credentials."""
     cmd = ['/usr/bin/curl', '--disable', '--proto', '=https', '--fail', '--silent',
            '--connect-timeout', '8', '--max-time', str(seconds), '--max-filesize', str(limit),
            '--user-agent', 'Deskmate/' + releases.VERSION, url]
+    # Only GitHub's fixed latest-release asset needs an HTTPS redirect to its CDN.
+    if url == RELEASE_INDEX:
+        cmd[2:2] = ['--location', '--proto-redir', '=https', '--max-redirs', '4']
     try:
         with subprocess.Popen(cmd, env=environment(), stdin=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, stdout=subprocess.PIPE) as proc:
@@ -44,19 +52,38 @@ def download(url, limit, seconds=15):
                 raise ReleaseError('GitHub 返回的文件过大，已停止更新。')
             code = proc.wait()
     except OSError as exc:
-        raise ReleaseError(NETWORK) from exc
+        raise GitHubUnavailable(NETWORK) from exc
     if code == 22:
-        raise ReleaseError('GitHub 暂时无法提供此版本或已限制访问，请稍后重试。')
+        raise GitHubUnavailable('GitHub 暂时无法提供此版本或已限制访问，请稍后重试。')
     if code or not data:
-        raise ReleaseError(NETWORK)
+        raise GitHubUnavailable(NETWORK)
     return data
+
+
+def release_index(expected=None):
+    """A second GitHub endpoint for networks sharing the public API quota."""
+    try:
+        data = json.loads(download(RELEASE_INDEX, MIB, 20))
+        version_key(data['version'])
+        if (data['repository'] != REPO or not re.fullmatch('[0-9a-f]{40}', data['commit'])
+                or data['truncated'] is not False or not isinstance(data['tree'], list) or not data['tree']):
+            raise ValueError
+        if expected and data['commit'] != expected:
+            raise ReleaseError('GitHub 发布版本已变化，请重新检查更新。')
+        return data
+    except (KeyError, TypeError, ValueError, RecursionError) as exc:
+        raise ReleaseError('GitHub 发布清单不完整，已停止更新。') from exc
 
 
 def latest_tag():
     """Compare all stable numeric tags. The repository need not have GitHub Releases."""
     tags = {}
     for page in range(1, 11):
-        data = download(f'https://api.github.com/repos/{REPO}/tags?per_page=100&page={page}', MIB)
+        try:
+            data = download(f'https://api.github.com/repos/{REPO}/tags?per_page=100&page={page}', MIB)
+        except GitHubUnavailable:
+            release = release_index()
+            return release['version'], release['commit']
         try:
             items = json.loads(data)
             if not isinstance(items, list) or len(items) > 100:
@@ -117,9 +144,12 @@ def check(offline=False):
 
 def verify_sources(root, sha):
     """Check every build input against the Git blob ID for this commit, independent of ZIP metadata."""
-    response = download(f'https://api.github.com/repos/{REPO}/git/trees/{sha}?recursive=1', 3 * MIB)
     try:
-        tree = json.loads(response)
+        try:
+            response = download(f'https://api.github.com/repos/{REPO}/git/trees/{sha}?recursive=1', 3 * MIB)
+            tree = json.loads(response)
+        except GitHubUnavailable:
+            tree = release_index(sha)
         if tree['truncated'] is not False:
             raise ValueError
         expected = {}

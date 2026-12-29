@@ -1,5 +1,6 @@
 """Publish only the shareable installer for a version already pushed to the public repository."""
 import hashlib
+import json
 from pathlib import Path
 import plistlib
 import re
@@ -18,6 +19,19 @@ ASSET = 'Deskmate-macOS-arm64.zip'
 
 def git(*args):
     return subprocess.check_output(['git', '-C', ROOT, *args], text=True).strip()
+
+
+def release_index(version, head):
+    # Match the GitHub trees API format. The client compares the exact set of build inputs.
+    tree = []
+    entries = git('ls-tree', '-rz', head, '--', 'src', 'tools/mac.json')
+    for line in entries.rstrip('\0').split('\0'):
+        meta, name = line.split('\t', 1)
+        mode, kind, sha = meta.split()
+        if kind != 'blob' or mode not in ('100644', '100755'):
+            raise SystemExit('构建文件含链接或特殊对象，未发布。')
+        tree.append(dict(path=name, mode=mode, type=kind, sha=sha))
+    return dict(repository=REPO, version=version, commit=head, truncated=False, tree=tree)
 
 
 def publish():
@@ -47,6 +61,8 @@ def publish():
                 original = subprocess.check_output(['git', '-C', ROOT, 'show', head + ':' + path])
                 if archive.read(item) != original:
                     raise SystemExit('安装包与发布提交的文件不一致。')
+        index = Path(tmp) / 'Deskmate-update.json'
+        index.write_text(json.dumps(release_index(version, head), separators=(',', ':')))
         asset = package.with_name(ASSET)
         package.rename(asset)
         checksum = hashlib.sha256(asset.read_bytes()).hexdigest()
@@ -56,7 +72,7 @@ def publish():
                  '以后可在聊天或研讨窗口点「更新」。\n\n'
                  f'[安装与登录说明](https://github.com/{REPO}/blob/{tag}/安装说明.md)\n\n'
                  f'### 更新内容\n\n{changes.strip()}\n\nSHA-256 `{checksum}`\n')
-        subprocess.run([gh, 'release', 'create', tag, str(asset), '--repo', REPO,
+        subprocess.run([gh, 'release', 'create', tag, str(asset), str(index), '--repo', REPO,
                         '--verify-tag', '--latest', '--title', '同桌 ' + title, '--notes-file', '-'],
                        input=notes, text=True, check=True)
         print(f'https://github.com/{REPO}/releases/latest/download/{ASSET}')

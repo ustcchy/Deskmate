@@ -99,6 +99,40 @@ class SourceUpdate(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 official.fetch(info, binary)
 
+    def test_rate_limit_uses_release_attachment_without_changing_proxy_or_target(self):
+        manifest = dict(repository=updater.REPO, version=NEXT, commit=SHA, truncated=False, tree=[
+            dict(path='src/desk.py', mode='100644', type='blob', sha='e69de29bb2d1d6434b8b29ae775ad8c2e48c5391')])
+        (self.root / 'src').mkdir()
+        (self.root / 'src/desk.py').touch()
+
+        def get(url, *_):
+            if url.startswith('https://api.github.com/'):
+                raise updater.GitHubUnavailable('rate limit')
+            self.assertEqual(url, 'https://github.com/ustcchy/Deskmate/releases/latest/download/Deskmate-update.json')
+            return json.dumps(manifest)
+
+        with patch.object(updater, 'download', side_effect=get):
+            self.assertEqual(updater.latest_tag(), (NEXT, SHA))
+            updater.verify_sources(self.root, SHA)
+            (self.root / 'src/desk.py').write_bytes(b'changed')
+            with self.assertRaisesRegex(ReleaseError, '不一致'):
+                updater.verify_sources(self.root, SHA)
+            with self.assertRaisesRegex(ReleaseError, '变化'):
+                updater.verify_sources(self.root, 'b'*40)
+
+    def test_release_attachment_cannot_redirect_or_skip_verification(self):
+        valid = dict(repository=updater.REPO, version=NEXT, commit=SHA, truncated=False, tree=[{}])
+        for change in (dict(repository='elsewhere'), dict(commit='../bad'), dict(version='beta'),
+                       dict(truncated=True), dict(tree=[])):
+            with patch.object(updater, 'download', side_effect=[
+                    updater.GitHubUnavailable('rate limit'), json.dumps(dict(valid, **change))]):
+                with self.assertRaises(ReleaseError):
+                    updater.latest_tag()
+        with patch.object(updater, 'download', return_value=b'invalid') as get:
+            with self.assertRaises(ReleaseError):
+                updater.latest_tag()
+            self.assertEqual(get.call_count, 1)
+
     def test_selects_numeric_latest_even_on_second_page_and_ignores_preview(self):
         page = [tag('v50.9.10'), tag('v51.0-beta'), tag('v51.0.0-rc1'), tag('v50.099'),
                 tag('v50.11/extra'), tag('HEAD')] + [tag(f'v1.{n}') for n in range(94)]
