@@ -308,7 +308,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         }
         let app=sub("Trio")
         app.addItem(withTitle:"关于 Trio",action:#selector(NSApplication.orderFrontStandardAboutPanel(_:)),keyEquivalent:"")
-        app.addItem(withTitle:"全局设置…",action:#selector(appSettings),keyEquivalent:",").target=self
+        app.addItem(withTitle:"设置…",action:#selector(appSettings),keyEquivalent:",").target=self
         app.addItem(.separator())
         app.addItem(withTitle:"隐藏 Trio",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
         app.addItem(withTitle:"退出 Trio",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")

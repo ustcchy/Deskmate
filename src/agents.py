@@ -72,7 +72,7 @@ def agy_executable():
         binary=_verified_agy(path)
         if binary:
             return binary
-    raise FileNotFoundError('未找到 agy，请在「全局设置 → 模型与连接 → Gemini」选择本机 CLI。')
+    raise FileNotFoundError('未找到 agy，请在「设置 → 模型与连接 → Gemini」选择本机 CLI。')
 
 
 LEVELS=('minimal','low','medium','high','xhigh','max','ultra')
@@ -371,11 +371,11 @@ def client_error(raw,role):
         return Disconnected('Antigravity 连接中断，登录状态尚未确认。请检查网络和代理后重试。')
     # An expired token may be reported as "failed to read rate limits: 401".
     if role=='codex' and re.search(r'\b401\b|token.*(?:expired|revoked|reused)|unauthenticated|not logged',raw,re.I):
-        return SignInRequired('Codex 登录已失效，请在「全局设置 → 模型与连接 → Codex」重新登录。')
+        return SignInRequired('Codex 登录已失效，请在「设置 → 模型与连接 → Codex」重新登录。')
     if re.search('quota|rate limit|usage limit|resource_exhausted|too many requests|429',raw,re.I):
         return DeskError(label+' 额度不足或请求过于频繁，请稍后重试。')
     if re.search('401|403|unauthenticated|not logged|login|log in|sign in|authentication|unauthorized|permission_denied',raw,re.I):
-        return DeskError('请在「全局设置 → 模型与连接 → Codex」检查登录和模型权限。' if role=='codex' else '请检查 Antigravity 的登录状态和模型权限，再重试。')
+        return DeskError('请在「设置 → 模型与连接 → Codex」检查登录和模型权限。' if role=='codex' else '请检查 Antigravity 的登录状态和模型权限，再重试。')
     if re.search('invalid model|not supported|unknown model|model_not_found|unsupported|not recognized|invalid value',raw,re.I):
         return DeskError(label+' 当前无法使用所选型号或强度，请在设置中更换后重试。')
     if re.search('network|connect|dns|proxy|timeout|timed out|resolve|stream disconnected',raw,re.I):

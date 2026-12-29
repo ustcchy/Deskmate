@@ -36,7 +36,7 @@
     <div class="rail-base">
       <div class="rail-shortcut">
         <button data-action="archives" id="archives" data-icon="archive" class="nav-link">已归档</button>
-        <button data-action="preferences" data-icon="settings" class="nav-link" id="preferences">全局设置<span class="push">⌘ ,</span></button>
+        <button data-action="preferences" data-icon="settings" class="nav-link" id="preferences">设置<span class="push">⌘ ,</span></button>
         <button data-action="guide" data-icon="plug" class="nav-link">接入与使用<span data-icon="angle" class="push"></span></button>
         <button data-action="privacy" data-icon="shield" class="nav-link">隐私与存储<span data-icon="angle" class="push"></span></button>
       </div>
@@ -144,12 +144,12 @@
       <button aria-pressed="true" data-icon="notebook">研讨</button>
     </div>
     <button class="btn primary" id="m-new" data-action="m-new" data-icon="plus">新建研讨<kbd>⌘ N</kbd></button>
-    <div class="rail-head"><span id="m-list-label">我的研讨</span><button class="icon-btn" data-icon="search" title="查找研讨" data-action="m-filter"></button></div>
-    <div id="m-filter" class="rail-search" hidden><input id="m-q" placeholder="搜索研讨名称" aria-label="查找研讨" maxlength="56"></div>
+    <div class="rail-head"><span id="m-list-label">我的研讨</span><button class="icon-btn" data-icon="search" title="查找研讨  ⇧⌘F" aria-controls="m-filter" aria-expanded="false" data-action="m-filter"></button></div>
+    <div id="m-filter" class="rail-search" hidden><input type="search" id="m-q" placeholder="搜索研讨名称" aria-label="查找研讨" maxlength="56"></div>
     <nav id="m-list" aria-label="研讨列表"></nav>
     <div class="rail-base">
       <button class="nav-link" data-action="m-archives" data-icon="archive" id="m-archive-list">已归档</button>
-      <button class="nav-link" data-action="m-settings" data-icon="settings">全局设置<span class="push">⌘ ,</span></button>
+      <button class="nav-link" data-action="m-settings" data-icon="settings">设置<span class="push">⌘ ,</span></button>
       <button class="nav-link" data-action="update" data-icon="update" id="m-update">更新</button>
       <div class="rail-status"><span class="light" id="m-light"></span><span id="m-connection">记录保存在本机</span>
         <button class="icon-btn push" data-action="theme" data-icon="moon" id="m-theme" title="切换外观"></button>
@@ -159,15 +159,15 @@
   <section class="m-desk">
     <header class="m-header">
       <button class="icon-btn rail-open" data-icon="leftPanel" data-action="m-rail" title="研讨列表"></button>
-      <div class="m-title"><button id="m-title" data-action="m-rename">新研讨</button><span id="m-state"></span></div>
+      <div class="m-title"><button id="m-title" data-action="m-rename" title="重命名研讨">新研讨</button><span id="m-state"></span></div>
       <button id="m-read-report" class="btn" data-action="m-report" data-icon="notebook" disabled>完整报告</button>
-      <button class="icon-btn" data-icon="search" title="搜索本场原文" data-action="m-search"></button>
+      <button class="icon-btn" data-icon="search" title="搜索本场原文  ⌘F" aria-controls="m-find" aria-expanded="false" data-action="m-search"></button>
       <button class="icon-btn" data-icon="more" title="更多操作" data-action="m-more" id="m-more"></button>
       <button class="icon-btn" data-icon="rightPanel" title="研讨侧栏" data-action="m-panel" id="m-panel-button"></button>
       <div id="m-menu" class="drop" hidden></div>
     </header>
     <div id="m-find" hidden><input id="m-search" type="search" maxlength="140" placeholder="搜索本场发言" aria-label="搜索本场发言">
-      <span id="m-hits"></span><button class="icon-btn" data-icon="up" data-action="m-prev" title="上一处"></button>
+      <span id="m-hits" role="status"></span><button class="icon-btn" data-icon="up" data-action="m-prev" title="上一处"></button>
       <button class="icon-btn" data-icon="down" data-action="m-next" title="下一处"></button>
       <button class="icon-btn" data-icon="x" data-action="m-search" title="关闭搜索"></button></div>
     <div id="m-status" hidden></div>
@@ -186,7 +186,7 @@
         <textarea id="m-input" rows="2" aria-label="研讨输入" spellcheck="false" autocomplete="off" maxlength="16000"></textarea>
         <div class="compose-controls">
           <div id="m-targets"></div><span id="m-route"></span>
-          <span class="send-hint push">Enter 发送</span>
+          <span class="send-hint push"><span>Shift + Enter 换行</span>Enter 发送</span>
           <button class="btn primary send" id="m-send" data-action="m-send" data-icon="arrowUp" title="发送"></button>
         </div>
       </div>
@@ -197,13 +197,19 @@
         <button class="icon-btn rail-open" data-icon="leftPanel" data-action="m-rail" title="研讨列表"></button>
         <button class="btn subtle" data-icon="bubble" data-action="m-conversation">返回对话</button>
         <strong id="m-reader-title"></strong>
+        <button class="icon-btn" data-icon="search" title="搜索报告正文  ⌘F" aria-controls="m-find" aria-expanded="false" data-action="m-search"></button>
+        <label id="m-outline" title="跳转到报告章节" hidden><span data-icon="outline"></span><span>目录</span>
+          <select id="m-chapters" aria-label="跳转到报告章节"></select>
+        </label>
         <button class="btn subtle" data-icon="download" data-action="m-export" data-kind="report" aria-label="导出 Markdown">导出</button>
         <button class="icon-btn" data-icon="rightPanel" data-action="m-panel" title="研讨侧栏"></button>
       </header>
+      <progress id="m-read-progress" aria-label="报告阅读进度" max="1" value="0" hidden></progress>
       <div id="m-report-scroll" tabindex="0"><div role="article" class="m-report"></div></div>
     </section>
   </section>
   <aside class="inspector" id="m-inspector">
+    <div id="m-split" role="separator" tabindex="0" aria-label="调整研讨侧栏宽度" aria-orientation="vertical" aria-controls="m-inspector" title="拖动调整宽度，双击恢复默认"></div>
     <header class="m-tabs" role="tablist" aria-label="研讨侧栏">
       <button role="tab" aria-controls="m-stats" data-action="m-tab" data-tab="stats">统计</button>
       <button role="tab" aria-controls="m-minutes" data-action="m-tab" data-tab="minutes">会议纪要</button>

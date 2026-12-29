@@ -14,8 +14,8 @@ def main():
     print(f'正在检查 Trio {releases.VERSION} 的安装环境…', flush=True)
     app = updater.first_install(lambda text: print(text, flush=True))
     print(f'已就绪　{app}', flush=True)
-    print('使用 Codex 请先将 ChatGPT.app 放在「应用程序」内，然后在 Trio 的「全局设置 → 模型与连接 → Codex」登录。')
-    print('使用 Gemini 请先准备本机 Antigravity CLI（agy），再在「全局设置 → 模型与连接」登录。后续版本可直接点 Trio 内的「更新」。')
+    print('使用 Codex 请先将 ChatGPT.app 放在「应用程序」内，然后在 Trio 的「设置 → 模型与连接 → Codex」登录。')
+    print('使用 Gemini 请先准备本机 Antigravity CLI（agy），再在「设置 → 模型与连接」登录。后续版本可直接点 Trio 内的「更新」。')
     releases.launch(app)
 
 

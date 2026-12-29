@@ -348,7 +348,7 @@ class Store:
             if rid:
                 rid=get_room(db,rid)['id']
                 if not twin_provider(self._profiles(db,rid)):
-                    raise DeskError('请在全局设置中更改默认对象。')
+                    raise DeskError('请在设置中更改默认对象。')
             self._set_recipient(db,who,rid)
 
     def set_preferences(self,p,profiles):
@@ -360,7 +360,7 @@ class Store:
                 any(type(p.get(k)) is not bool for k in ('search','commands')) or
                 any(k in p and type(p[k]) is not bool for k in ('codex_memory','gemini_memory')) or
                 p.get('theme') not in ('system','light','dark')):
-            raise DeskError('请检查全局设置和讨论数量。')
+            raise DeskError('请检查设置和讨论数量。')
         with self.db(True) as db:
             self._set_recipient(db,p.get('recipient'))
             if 'peer_mode' in p:

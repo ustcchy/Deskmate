@@ -5,6 +5,7 @@ const qs=(s,el=document)=>el.querySelector(s);
 const qa=(s,el=document)=>Array.from(el.querySelectorAll(s));
 const listen=(id,type,fn)=>$(id).addEventListener(type,fn);
 const paths={
+  outline:'M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5',
   notebook:'M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 3v18m3-12h5m-5 4h3',
   bookmark:'M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-4-6 4Z',
   quote:'M5 6h5v6l-3 5H4l3-5H4V6h1Zm10 0h5v6l-3 5h-3l3-5h-3V6h1Z',
@@ -1470,7 +1471,7 @@ async function preferences(){
  const group=(title,items)=>`<div class="nav-group"><h3>${title}</h3>${items.map(([id,icon,t])=>
    `<button type="button" data-category="${id}" aria-controls="category-${id}">${ic(icon)}${t}</button>`).join('')}</div>`;
  const content=`<div class="general">
-   <nav class="pref-nav" aria-label="设置分类"><b>${ic('settings')}全局设置</b>
+   <nav class="pref-nav" aria-label="设置分类"><b>${ic('settings')}设置</b>
     <label class="pref-search">${ic('search')}<input id="pref-search" type="search" aria-label="搜索设置" placeholder="搜索设置" autocomplete="off"></label>
     <div class="pref-links">${group('讨论',categories.slice(0,3))}${group('应用',categories.slice(3))}</div>
     <div class="pref-brand"><img src="brand.svg" alt="">同桌 <small>${esc($('app-version').textContent)}</small></div>
@@ -1480,7 +1481,7 @@ async function preferences(){
       <div id="pref-empty" hidden>${ic('search')}<h2>没有匹配的设置</h2><p>试试搜索「额度」「模型」或「权限」。</p></div>
    </div></div>`;
  let navigate;
- dialog({title:'全局设置',icon:'settings',content,wide:true,cancel:'取消',ok:'保存设置',run:async()=>{
+ dialog({title:'设置',icon:'settings',content,wide:true,cancel:'取消',ok:'保存设置',run:async()=>{
    const mode=$('base-rule').value;
    let dialogue;
    try{
@@ -1493,7 +1494,7 @@ async function preferences(){
       search:$('base-search').value==='yes',commands:$('base-commands').value==='yes',...dialogue,
       codex_memory:recallValue('base'),gemini_memory:recallValue('base','gemini'),
       future:mode==='next'?Number($('base-count').value):mode==='ask'?0:-1});
-   await sync(true);toast('全局设置已保存');
+   await sync(true);toast('设置已保存');
  }});
  modal.classList.add('preferences');
  const changeRule=()=>{
@@ -1699,7 +1700,7 @@ function guide(){
  const state=!key?'当前是独立演示，双击「打开同桌.command」可使用真实讨论。':
      installed?'以下时间表示工具列表曾被读取，不能代表某个聊天窗口仍在线。':'本机页面已启动，尚未检测到接入记录。';
  dialog({title:'接入与使用',icon:'plug',wide:true,
-   content:`<strong>在同桌里直接讨论</strong><p>先在全局设置里登录同桌专用 Codex。新建时可选 Codex 与 Gemini、两位 Codex 或两位 Gemini。相同客户端用 @a、@b 区分，混合组合用 @codex、@gemini。@all 请两位一起答。点击输入框左下角可更换默认对象。输入 @ 点名只影响本条。Enter 发送，Shift + Enter 换行。左下角全局设置可选择新讨论默认值。点击群名即可改名，讨论旁的更多按钮可以归档和删除。在思考过程中展开用时，查看群聊步骤、摘要和用量。统计里可以刷新两边的账户额度，查看本次讨论的 token。单独追问请用侧边对话。</p>
+   content:`<strong>在同桌里直接讨论</strong><p>先在设置里登录同桌专用 Codex。新建时可选 Codex 与 Gemini、两位 Codex 或两位 Gemini。相同客户端用 @a、@b 区分，混合组合用 @codex、@gemini。@all 请两位一起答。点击输入框左下角可更换默认对象。输入 @ 点名只影响本条。Enter 发送，Shift + Enter 换行。左下角设置可选择新讨论默认值。点击群名即可改名，讨论旁的更多按钮可以归档和删除。在思考过程中展开用时，查看群聊步骤、摘要和用量。统计里可以刷新两边的账户额度，查看本次讨论的 token。单独追问请用侧边对话。</p>
    <strong>把一个问题研究透</strong><p>点顶部的「研讨」，填入主题。留空问题列表可以请助手拆题，也可以每行写一个问题。按需要固定公开消息、选择分工和用时。确认预估调用次数后再开始。研讨按议程接力，受发言确认与停止条件限制。点击进度条可调整后续问题、暂缓或提前汇总。读完报告可以从未决问题再开一轮。</p>
    <strong>回看与整理</strong><p>⌘F 搜当前讨论，⇧⌘F 跨讨论查找已发布的消息和本机摘记。消息旁的书签可以做摘记。手册会汇总资料链接，支持本机整理和导出 Markdown。另可选择消息，请 DeepSeek 整理。</p>
    <strong>也可沿用原窗口的工具</strong><div id="tool-status">${toolStatus()}</div><p class="muted">${state}</p><div class="steps">
@@ -1950,7 +1951,7 @@ async function exec(action,el){
  if(action==='m-enter'){saveDraft();saveSide();menusOff();closeDrawers()}
  if(action.startsWith('m-'))return seminar.act(action.slice(2),el);
  if(seminar.active&&action==='guide')return dialog({title:'用 Trio 开始研讨',icon:'notebook',
-   content:'<p>在「全局设置 → 模型与连接」登录 Agent，设置默认能力。新建研讨后，点「选择成员与分工」可以为这一场单独调整。</p><p>告诉主持人要研究的问题，确认计划后开会。开会后可请主持人改名，用 @ 点名，点纪要里的序号回到原文。</p>'});
+   content:'<p>在「设置 → 模型与连接」登录 Agent，设置默认能力。新建研讨后，点「选择成员与分工」可以为这一场单独调整。</p><p>告诉主持人要研究的问题，确认计划后开会。开会后可请主持人改名，用 @ 点名，点纪要里的序号回到原文。</p>'});
  if(seminar.active&&action==='privacy')return dialog({title:'隐私与存储',icon:'lock',
    content:'<p>研讨记录保存在本机。筹备消息交给主持人，开会后共享公开材料。侧边对话只交给对应成员，不进入纪要。</p><p>启用记忆与历史后，查阅结果会发给对应服务。API 成员无法读取本机历史。请确认服务可信，密钥以明文保存在本机 ~/Library/Application Support/Trio/config.json，请勿分享该文件。</p>'});
  if(seminar.active&&['new','preferences','search','find-all'].includes(action))
