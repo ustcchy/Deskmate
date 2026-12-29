@@ -18,12 +18,13 @@ import zipfile
 import releases
 from releases import ReleaseError, version_key
 
-REPO = 'ustcchy/Deskmate'
+REPO = 'ustcchy/Trio'
 MIB = 1024 * 1024
 NETWORK = '未能连接 GitHub，请检查网络或系统代理后重试。'
-APP_ARCHIVES = ('Deskmate-macOS-arm64.zip','Deskmate-Local-macOS-arm64.zip')
+APP_ARCHIVES = ('Trio-macOS-arm64.zip','Trio-Local-macOS-arm64.zip')
 ASSET_BASE = f'https://github.com/{REPO}/releases/download/v'
-RELEASE_INDEX = f'https://github.com/{REPO}/releases/latest/download/Deskmate-update.json'
+INDEX_NAME = 'Trio-update.json'
+RELEASE_INDEX = f'https://github.com/{REPO}/releases/latest/download/{INDEX_NAME}'
 
 
 class GitHubUnavailable(ReleaseError):
@@ -40,10 +41,10 @@ def download(url, limit, seconds=15):
     """Use system TLS, no user curl configuration, cookies or credentials."""
     cmd = ['/usr/bin/curl', '--disable', '--proto', '=https', '--fail', '--silent',
            '--connect-timeout', '8', '--max-time', str(seconds), '--max-filesize', str(limit),
-           '--user-agent', 'Deskmate/' + releases.VERSION, url]
+           '--user-agent', 'Trio/' + releases.VERSION, url]
     # Only fixed GitHub release attachments can redirect to the HTTPS CDN.
     if url == RELEASE_INDEX or (url.startswith(ASSET_BASE) and
-            re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,2}/Deskmate(?:-Local)?-macOS-arm64\.zip',url[len(ASSET_BASE):])):
+            re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,2}/Trio(?:-Local)?-macOS-arm64\.zip',url[len(ASSET_BASE):])):
         cmd[2:2] = ['--location', '--proto-redir', '=https', '--max-redirs', '4']
     try:
         with subprocess.Popen(cmd, env=environment(), stdin=subprocess.DEVNULL,
@@ -88,6 +89,10 @@ def latest_tag():
             return release['version'], release['commit']
         try:
             items = json.loads(data)
+            # On a repository rename, never follow a URL supplied by the API body.
+            if isinstance(items, dict) and items.get('message') == 'Moved Permanently':
+                release = release_index()
+                return release['version'], release['commit']
             if not isinstance(items, list) or len(items) > 100:
                 raise ValueError
             for item in items:
@@ -176,7 +181,7 @@ def verify_sources(root, sha):
 
 def unpack(data, root, label, sha):
     """Select only ordinary build inputs from the exact commit, never extract arbitrary paths."""
-    prefix = 'Deskmate-' + sha + '/'
+    prefix = 'Trio-' + sha + '/'
     size = 0
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         if archive.comment != sha.encode('ascii') or len(archive.filelist) > 4096:

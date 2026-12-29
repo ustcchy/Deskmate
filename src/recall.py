@@ -1,4 +1,4 @@
-"""Read-only Codex desktop context, independent of the Deskmate session store."""
+"""Read-only Codex desktop context, independent of the Trio session store."""
 import json
 import os
 from pathlib import Path

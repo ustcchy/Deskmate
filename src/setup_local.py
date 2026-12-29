@@ -140,16 +140,16 @@ def desired(before):
 
 def verify_bundle(path):
     if not path.is_dir() or path.is_symlink():
-        raise Stop('找不到完整的同桌应用，请先构建当前版本的同桌。')
+        raise Stop('找不到完整的 Trio 应用，请先构建当前版本的 Trio。')
     if any(p.is_symlink() for p in path.rglob('*')):
-        raise Stop('同桌应用含意外的文件链接，已停止。')
+        raise Stop('Trio 应用含意外的文件链接，已停止。')
     for name in ['desk.py','store.py','bridge.py','desktop.py','turns.py','agents.py','clients.py',
                  'recall.py','codex_history.py','gemini_recall.py','research.py','seminar.py','seminar_protocol.py','seminar_history.py','quota.py','releases.py','setup_local.py','updater.py','official.py','build.zsh','bundle.txt',
                  'web/index.html','web/app.js','web/seminar.js','web/seminar.css','web/workshop.js','web/workshop.css','web/style.css','web/brand.svg']:
         if not (path/'Contents/Resources/app'/name).is_file():
-            raise Stop('同桌应用资源不完整，未接入。')
+            raise Stop('Trio 应用资源不完整，未接入。')
     if subprocess.run(['/usr/bin/codesign','--verify','--strict',str(path)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
-        raise Stop('同桌应用本机签名校验失败，未接入。')
+        raise Stop('Trio 应用本机签名校验失败，未接入。')
 
 def prepare_bundle():
     if BUNDLE.exists():
@@ -160,7 +160,7 @@ def prepare_bundle():
                 if file.is_file():
                     installed=BUNDLE/file.relative_to(SOURCE)
                     if not installed.is_file() or not filecmp.cmp(file,installed,shallow=False):
-                        raise Stop('本机已有不同版本的同桌，未覆盖。')
+                        raise Stop('本机已有不同版本的 Trio，未覆盖。')
         return
     verify_bundle(SOURCE)
     with tempfile.TemporaryDirectory(dir=str(BASE),prefix='build-') as tmp:
@@ -220,16 +220,16 @@ def plan_remove(live,original,applied):
                 prefix,tail=data.split(chunk)
                 rest=[line.strip() for line in tail.splitlines() if line.strip() and not line.lstrip().startswith(b'#')]
                 if rest and not rest[0].startswith(b'['):
-                    raise Stop('同桌的 Codex 配置块后出现新字段，保留现状。')
+                    raise Stop('Trio 的 Codex 配置块后出现新字段，保留现状。')
                 data=prefix+(b'\n' if tail and not prefix.endswith(b'\n') and not tail.startswith(b'\n') else b'')+tail
             elif b'tongzhuo' in data.lower():
-                raise Stop('同桌的 Codex 配置已被单独编辑，未自动覆盖。')
+                raise Stop('Trio 的 Codex 配置已被单独编辑，未自动覆盖。')
         else:
             cfg=parse_gem(data)
             servers=cfg.get('mcpServers',{})
             if NAME in servers:
                 if servers[NAME]!=gemini_entry():
-                    raise Stop('同桌的 Antigravity 配置已被单独编辑，未自动覆盖。')
+                    raise Stop('Trio 的 Antigravity 配置已被单独编辑，未自动覆盖。')
                 del servers[NAME]
                 if not servers and 'mcpServers' not in parse_gem(original[k][0]):
                     cfg.pop('mcpServers',None)
@@ -250,7 +250,7 @@ def describe(live):
         original,applied,folder=load_record(INSTALLED)
         print('备份校验通过',folder.name)
         if x and y:
-            print('回退方式', '原样还原' if live==applied else '按当前配置移除同桌项')
+            print('回退方式', '原样还原' if live==applied else '按当前配置移除 Trio 项')
         return x and y
     print('尚未接入' if not PENDING.exists() else '存在未完成的安装记录，可运行回退')
     return False
@@ -302,7 +302,7 @@ def main():
         original,applied,folder=load_record(record)
         result=plan_remove(live,original,applied)
         for k in CONFIGS:
-            print(k,'将按备份原样恢复' if result[k]==original[k] else '保留后来的变更，只移除同桌项')
+            print(k,'将按备份原样恢复' if result[k]==original[k] else '保留后来的变更，只移除 Trio 项')
         if op=='preview-remove':
             return 0
         backup(live,result,'rollback')
@@ -319,11 +319,11 @@ if __name__=='__main__':
     try:
         sys.exit(main())
     except Stop as e:
-        print('同桌：'+str(e),file=sys.stderr)
+        print('Trio：'+str(e),file=sys.stderr)
         sys.exit(2)
     except (ValueError,TypeError,UnicodeError,KeyError):
-        print('同桌：配置或备份无法安全解析，请保留现有文件。',file=sys.stderr)
+        print('Trio：配置或备份无法安全解析，请保留现有文件。',file=sys.stderr)
         sys.exit(2)
     except OSError as e:
-        print('同桌：本机文件操作未完成，错误号 '+str(e.errno)+'。未关闭任何客户端。',file=sys.stderr)
+        print('Trio：本机文件操作未完成，错误号 '+str(e.errno)+'。未关闭任何客户端。',file=sys.stderr)
         sys.exit(2)

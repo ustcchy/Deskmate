@@ -9,10 +9,10 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from share import ROOT, OUTPUT, APP_ARCHIVES, verify
+from share import ROOT, OUTPUT, APP_IMAGES, ASSETS, verify
+from updater import INDEX_NAME, REPO
 
-REPO = 'ustcchy/Deskmate'
-ASSET = APP_ARCHIVES[0]
+ASSET = APP_IMAGES[0]
 
 
 def git(*args):
@@ -51,24 +51,26 @@ def publish():
         raise SystemExit('请先在版本记录顶部写入这一版的更新说明。')
     title, _, changes = sections[1].strip().partition('\n')
     gh = shutil.which('gh') or str(Path.home() / '.local/bin/gh')
-    with tempfile.TemporaryDirectory(prefix='desk-release-') as tmp:
+    with tempfile.TemporaryDirectory(prefix='trio-release-') as tmp:
         manifest = verify()
-        index = Path(tmp) / 'Deskmate-update.json'
+        index = Path(tmp) / INDEX_NAME
         index.write_text(json.dumps(release_index(version, head), separators=(',', ':')))
-        checksum = manifest['assets'][ASSET]['sha256']
-        notes = (f'[下载 Trio {version} · Mac 应用](https://github.com/{REPO}/releases/download/{tag}/{ASSET})\n\n'
-                 '适用于 Apple 芯片的 Mac，需 macOS 13 或更新版本。解压后将 **Trio.app** 拖到「应用程序」再打开。'
-                 '首次使用无需编译。如需 Gemini，请先准备本机 Antigravity CLI（agy）。\n\n'
-                 '首次使用请选上方普通版。名称含 Local 的包只供原独立讨论库使用。'
-                 '此版本已在本机签名，未经 Apple 公证。\n\n'
+        base = f'https://github.com/{REPO}/releases/download/{tag}/'
+        checks = '\n'.join(f'- `{name}`  `{manifest["assets"][name]["sha256"]}`' for name in APP_IMAGES)
+        notes = (f'**[下载 Trio {version} · Mac 安装包（DMG）]({base}{ASSET})**\n\n'
+                 '适用于 Apple 芯片的 Mac，需 macOS 13 或更新版本。双击 DMG，把 **Trio.app** 拖到「应用程序」，'
+                 '推出磁盘映像，再从「应用程序」打开。无需编译。如需 Gemini，请先准备本机 Antigravity CLI（agy）。\n\n'
+                 f'原独立讨论库用户请下载 [Trio Local（DMG）]({base}{APP_IMAGES[1]})，拖入 **Trio Local.app**。'
+                 '首次安装请选择上方普通版。ZIP 供应用内更新使用。\n\n'
+                 '应用已在本机签名，未经 Apple 公证。'
                  f'[安装与登录说明](https://github.com/{REPO}/blob/{tag}/安装说明.md)\n\n'
-                 f'### 更新内容\n\n{changes.strip()}\n\nSHA-256 `{checksum}`\n')
-        assets = [str(OUTPUT/name) for name in APP_ARCHIVES]
+                 f'### 更新内容\n\n{changes.strip()}\n\n### SHA-256\n\n{checks}\n')
+        assets = [str(OUTPUT/name) for name in ASSETS]
         subprocess.run([gh, 'release', 'create', tag, *assets, str(index), '--repo', REPO,
                         '--verify-tag', '--latest', '--title', 'Trio ' + title, '--notes-file', '-'],
                        input=notes, text=True, check=True)
         print(f'https://github.com/{REPO}/releases/latest/download/{ASSET}')
-        print('SHA-256', checksum)
+        print(checks)
 
 
 if __name__ == '__main__':

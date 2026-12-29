@@ -46,9 +46,14 @@ def version_key(label):
 
 
 def bundle(folder, label):
-    version_key(label)
-    name = "同桌" if DIST.name in ("同桌", "同桌试用") else "Trio"
-    return folder / f"{name} {label}.app"
+    version = version_key(label)
+    # Keep receipts for builds written by the old installer usable. New downloads
+    # use Trio even when the user has a pre-existing installation directory.
+    if DIST.name in ("同桌", "同桌试用"):
+        legacy = folder / f"同桌 {label}.app"
+        if version < (4, 4, 3) or os.path.lexists(legacy):
+            return legacy
+    return folder / f"Trio {label}.app"
 
 
 def _local(path, directory):

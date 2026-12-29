@@ -92,6 +92,7 @@ def exercise(home):
             old = releases.build_target('4.2')
             old.mkdir()
             app = updater.install(VERSION,SHA,lambda _:None)
+            assert app.name == f'Trio {VERSION}.app'
             assert releases.verified(dist,VERSION)==app and old.is_dir()
             try:
                 updater.install(VERSION,SHA,lambda _:None)

@@ -1,4 +1,6 @@
-# Gemini 查阅自己的 Antigravity 历史
+# Trio · Gemini 查阅自己的 Antigravity 历史
+
+本文保留早期版本的调研记录。当前版使用本机已有的 Antigravity CLI，详见[安装与登录](../安装说明.md)。
 
 同桌 4.0.2 的[研讨模式](主持人研讨.md#让成员随时查阅历史)已提供按对话授权的桌面问答查阅。使用当前 CLI 会话单独传递查询和结果，不启用全局 MCP 服务。仅支持本机 v3 索引中可核对的问答，未涉及 Gemini 网页端。聊天模式的 Gemini 仍只用 Antigravity 知识库。
 

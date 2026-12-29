@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""同桌. Both transports use local process pipes. No network server."""
+"""Trio. Both transports use local process pipes. No network server."""
 import argparse
 import os
 from pathlib import Path
@@ -52,5 +52,5 @@ if __name__=='__main__':
     except KeyboardInterrupt:
         pass
     except (DeskError,OSError) as exc:
-        print('同桌启动失败：'+str(exc),file=sys.stderr)
+        print('Trio 启动失败：'+str(exc),file=sys.stderr)
         sys.exit(2)

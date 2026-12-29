@@ -1,14 +1,22 @@
 {
-  "version": "4.4.2",
-  "inputs": "27d60a0fadf0890631b0c28365e08db80d113a25a535341f86ec6a5127d82979",
+  "version": "4.4.3",
+  "inputs": "e3779f43351ebdbd688d72bb2500f6e14ce0f8bb91c96f22ce0d4dbe2588e76a",
   "assets": {
-    "Deskmate-macOS-arm64.zip": {
-      "size": 11128525,
-      "sha256": "bd8d5a020b7de4d69d106b080798e05edc78e17ace7b2a31ed874d2dfe1aaca4"
+    "Trio-macOS-arm64.dmg": {
+      "size": 12831342,
+      "sha256": "f6be2045b697c60121317fd26669251f6843e8f15d1bebd48dea5a9c1f969504"
     },
-    "Deskmate-Local-macOS-arm64.zip": {
-      "size": 11128525,
-      "sha256": "f6d8c41e3495767dbe2858d18c5eaacd8d600e6bdd217806a587af0d8261e434"
+    "Trio-Local-macOS-arm64.dmg": {
+      "size": 12831931,
+      "sha256": "03c15709544ad55742e16fb2f642e82f07b51f68348fd64e56710e452b33bec9"
+    },
+    "Trio-macOS-arm64.zip": {
+      "size": 11128691,
+      "sha256": "201b79666243f6d6f52afee4d25b3ced3735eefc9c468e652f9d4d3dba324f11"
+    },
+    "Trio-Local-macOS-arm64.zip": {
+      "size": 11128694,
+      "sha256": "1f80b85294b16eb9236b7b80e418d7cc07e618723b2cdcc2cb7f8a7c37f4cdec"
     }
   }
 }

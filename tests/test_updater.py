@@ -32,7 +32,7 @@ def tag(name, sha=SHA):
 
 def archive(extra=None, version=NEXT, comment=SHA, links=False):
     stream = io.BytesIO()
-    prefix = 'Deskmate-' + SHA + '/'
+    prefix = 'Trio-' + SHA + '/'
     info = plistlib.loads((SRC / 'Info.plist').read_bytes())
     info.update(CFBundleShortVersionString=version, DeskProductVersion=version)
     files = {f'src/{name}': b'' for name in (SRC / 'bundle.txt').read_text().splitlines()}
@@ -108,7 +108,7 @@ class SourceUpdate(unittest.TestCase):
         def get(url, *_):
             if url.startswith('https://api.github.com/'):
                 raise updater.GitHubUnavailable('rate limit')
-            self.assertEqual(url, 'https://github.com/ustcchy/Deskmate/releases/latest/download/Deskmate-update.json')
+            self.assertEqual(url, 'https://github.com/ustcchy/Trio/releases/latest/download/Trio-update.json')
             return json.dumps(manifest)
 
         with patch.object(updater, 'download', side_effect=get):
@@ -119,6 +119,15 @@ class SourceUpdate(unittest.TestCase):
                 updater.verify_sources(self.root, SHA)
             with self.assertRaisesRegex(ReleaseError, '变化'):
                 updater.verify_sources(self.root, 'b'*40)
+
+    def test_repo_rename_uses_only_the_fixed_release_index(self):
+        replies = [dict(message='Moved Permanently', url='https://example.invalid/'),
+                   dict(repository='ustcchy/Trio', version=NEXT, commit=SHA, truncated=False, tree=[{}])]
+        with patch.object(updater, 'download', side_effect=list(map(json.dumps, replies))) as get:
+            self.assertEqual(updater.latest_tag(), (NEXT, SHA))
+            self.assertEqual([c.args[0] for c in get.call_args_list], [
+                'https://api.github.com/repos/ustcchy/Trio/tags?per_page=100&page=1',
+                'https://github.com/ustcchy/Trio/releases/latest/download/Trio-update.json'])
 
     def test_release_attachment_cannot_redirect_or_skip_verification(self):
         valid = dict(repository=updater.REPO, version=NEXT, commit=SHA, truncated=False, tree=[{}])
@@ -140,7 +149,7 @@ class SourceUpdate(unittest.TestCase):
         with patch.object(updater, 'download', side_effect=replies) as download:
             self.assertEqual(updater.latest_tag(), (NEXT, SHA))
         self.assertEqual(download.call_args.args[0],
-                         'https://api.github.com/repos/ustcchy/Deskmate/tags?per_page=100&page=2')
+                         'https://api.github.com/repos/ustcchy/Trio/tags?per_page=100&page=2')
 
     def test_malformed_github_responses_never_look_current(self):
         for data in [b'<html>', b'{}', b'[]', b'[{}]', json.dumps([tag('v9.0', '../url')]),

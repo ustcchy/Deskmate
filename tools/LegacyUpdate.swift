@@ -46,7 +46,7 @@ do {
 } catch {}
 #if !DESK_TEST
 let alert = NSAlert()
-alert.messageText = "无法验证已安装的同桌"
+alert.messageText = "无法验证已安装的 Trio"
 alert.informativeText = "请检查 ~/Applications/同桌 中的应用和构建记录。原有讨论和设置已保留。"
 alert.runModal()
 #endif

@@ -71,7 +71,7 @@ class IdleTimer:
 def codex_home(root):
     # Never fall back to the user's desktop home or copy sign-in credentials.
     if PREVIEW and root==DEFAULT_DIR.with_name('Tongzhuo-Preview'):
-        # The signed preview uses the existing Deskmate sign-in, never copies a token.
+        # The signed preview uses the existing Trio sign-in, never copies a token.
         root=DEFAULT_DIR
     return root/'Codex'
 
@@ -216,7 +216,7 @@ class Pipe:
 
 
 class CodexHost(Pipe):
-    """Model turns always live in Deskmate, including when lookup tools are enabled."""
+    """Model turns always live in Trio, including when lookup tools are enabled."""
     def __init__(self,search=True,commands=True,root=DEFAULT_DIR):
         self.lock=threading.Lock()
         self.pending={}

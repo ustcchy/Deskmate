@@ -6,10 +6,10 @@ if [[ ! -f "$installer" ]]; then
    installer="$(/usr/bin/dirname "$0")/../src/setup_local.py"
 fi
 if [[ ! -f "$base/installed.json" && ! -f "$base/pending.json" ]]; then
-   print "当前没有活动的同桌接入。"
+   print "当前没有活动的 Trio 接入。"
    exit 0
 fi
-print "回退仅移除同桌的两条 MCP 接入，保留本机讨论、应用和备份。不重启客户端。"
+print "回退仅移除 Trio 的两条 MCP 接入，保留本机讨论、应用和备份。不重启客户端。"
 /usr/bin/python3 -I "$installer" preview-remove
 print ""
 printf "确认回退？输入 y 并回车，直接回车则取消。 "

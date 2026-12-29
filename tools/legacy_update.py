@@ -37,7 +37,7 @@ def install():
         resources.mkdir(parents=True)
         (contents / 'MacOS').mkdir()
         info = dict(CFBundleIdentifier=releases.IDENTIFIER, CFBundleExecutable='Tongzhuo',
-                    CFBundlePackageType='APPL', CFBundleName='同桌更新', LSUIElement=True,
+                    CFBundlePackageType='APPL', CFBundleName='Trio 更新', LSUIElement=True,
                     CFBundleVersion='15', CFBundleShortVersionString=LABEL,
                     LSMinimumSystemVersion='13.0')
         (contents / 'Info.plist').write_bytes(plistlib.dumps(info))

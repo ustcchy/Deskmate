@@ -1,4 +1,4 @@
-"""同桌 · private, transactional, local-only discussion store. No client files are read."""
+"""Trio · private, transactional, local-only discussion store. No client files are read."""
 import base64
 import contextlib
 import json
@@ -124,7 +124,7 @@ def code():
 
 def normalize(value):
     if not isinstance(value, str):
-        raise DeskError('请使用同桌页面复制的讨论码。')
+        raise DeskError('请使用 Trio 页面复制的讨论码。')
     return value.replace('-', '').replace(' ', '').strip().upper()
 
 def pretty(value):
@@ -133,7 +133,7 @@ def pretty(value):
 def get_room(db, key):
     row = db.execute('SELECT * FROM rooms WHERE id=?', (normalize(key),)).fetchone()
     if not row:
-        raise DeskError('未找到这个讨论。请核对讨论码，或从同桌复制邀请。')
+        raise DeskError('未找到这个讨论。请核对讨论码，或从 Trio 复制邀请。')
     return row
 
 def check_open(row):
@@ -283,7 +283,7 @@ class Store:
     @contextlib.contextmanager
     def db(self, write=False):
         if self.registered and not (self.root/'installed.json').is_file():
-            raise DeskError('同桌的客户端接入已经回退，工具暂不可用。')
+            raise DeskError('Trio 的客户端接入已经回退，工具暂不可用。')
         db = sqlite3.connect(str(self.path), timeout=7, isolation_level=None)
         try:
             db.row_factory = sqlite3.Row
@@ -492,9 +492,9 @@ class Store:
     @staticmethod
     def _require_relay(db,rid):
         if db.execute('SELECT 1 FROM seminars WHERE room=?',(rid,)).fetchone():
-            raise DeskError('研讨仅能在同桌内参与。')
+            raise DeskError('研讨仅能在 Trio 内参与。')
         if twin_provider(Store._profiles(db,rid)):
-            raise DeskError('同类双助手讨论只能在同桌内参与。')
+            raise DeskError('同类双助手讨论只能在 Trio 内参与。')
 
     @staticmethod
     def _member(db, rid, role):

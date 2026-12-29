@@ -6,7 +6,7 @@ BASE=Path(__file__).resolve().parents[1]
 SRC=BASE/'src'
 VERSION=plistlib.loads((SRC/'Info.plist').read_bytes())['CFBundleShortVersionString']
 DIST=Path.home()/'Applications'
-APP=DIST/'同桌'/f'同桌 {VERSION}.app' if (DIST/'同桌').exists() else DIST/'Trio'/f'Trio {VERSION}.app'
+APP=(DIST/'同桌' if (DIST/'同桌').exists() else DIST/'Trio')/f'Trio {VERSION}.app'
 PKG=Path(os.environ.get('TEST_BUNDLE',str(APP))).absolute()
 CODEX=shutil.which('codex')
 class Installation(unittest.TestCase):

@@ -91,6 +91,14 @@ class LocalReleases(unittest.TestCase):
                     releases.latest(folder)
                 self.assertFalse(list(docs.iterdir()))
 
+    def test_new_app_name_and_legacy_receipts(self):
+        self.assertEqual(releases.bundle(self.dist, '4.4.2').name, '同桌 4.4.2.app')
+        self.assertEqual(releases.bundle(self.dist, '4.4.3').name, 'Trio 4.4.3.app')
+        with patch.object(releases, 'DIST', self.home/'Applications/同桌试用'):
+            self.assertEqual(releases.bundle(self.dist, '4.5').name, 'Trio 4.5.app')
+        with patch.object(releases, 'DIST', self.home/'Applications/Trio'):
+            self.assertEqual(releases.bundle(self.dist, '4.4.2').name, 'Trio 4.4.2.app')
+
     def test_reject_non_release_names(self):
         for item in ["v2.9", "2.2-beta", "2.03", "../2.3", "2.2\n", "2.3.1.2", "2.3/abc", None]:
             with self.subTest(item=item), self.assertRaises(releases.ReleaseError):

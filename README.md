@@ -2,7 +2,9 @@
 
 一位主持人，两位研究搭档。先商量议程，再独立调研、交叉核验，最后交给你一份能回到原文的报告。记录员只整理公开发言。
 
-**[下载最新版 · Mac（Apple 芯片）](https://github.com/ustcchy/Deskmate/releases/latest/download/Deskmate-macOS-arm64.zip)**　[最新发行说明与校验值](https://github.com/ustcchy/Deskmate/releases/latest)　[安装与登录](安装说明.md)　[研讨指南](docs/主持人研讨.md)
+**[下载 Trio · Mac 安装包（DMG）](https://github.com/ustcchy/Trio/releases/latest/download/Trio-macOS-arm64.dmg)**　[发行说明与校验值](https://github.com/ustcchy/Trio/releases/latest)　[安装与登录](安装说明.md)　[研讨指南](docs/主持人研讨.md)
+
+双击 DMG，把 **Trio** 拖进「应用程序」，推出磁盘映像，再从「应用程序」打开。原独立版用户请选 [Trio Local](https://github.com/ustcchy/Trio/releases/latest/download/Trio-Local-macOS-arm64.dmg)，沿用原来的讨论库。
 
 适用于 **Apple 芯片的 Mac，macOS 13 或更高版本**。暂不支持 Intel Mac 和 Windows。应用已编译并内置 Python。只有 Codex 也能开会。已装好？直接试试[两个测试样例](#测试样例)。
 
@@ -11,8 +13,8 @@
 把下面这段复制给**这台 Mac 上的 Codex**。想用特定服务，可以在末尾补一句，例如「我只用 Codex」或「第二位讨论者用 DeepSeek」。
 
 ```text
-请阅读 https://github.com/ustcchy/Deskmate/blob/main/README.md ，按里面的步骤在这台 Mac 上安装并配置 Trio。
-先检查系统、已有安装和可用客户端。首次安装用 GitHub 最新正式版的普通包，核对 SHA-256、签名和版本。已有安装保留设置和讨论库，走应用内更新。
+请阅读 https://github.com/ustcchy/Trio/blob/main/README.md ，按里面的步骤在这台 Mac 上安装并配置 Trio。
+先检查系统、已有安装和可用客户端。首次安装用 GitHub 最新正式版的普通 DMG，核对 SHA-256、签名和版本。已有安装先确认普通版或 Local 版，保留设置和讨论库。4.4.2 及以前用对应 DMG 升级一次，4.4.3 起走应用内更新。
 首次配置优先用 Codex 主持和记录，讨论者用 Codex 和 Gemini。如果没有可用的 agy，就先用两个 Codex，不额外安装 Gemini。没有 Codex 时先告诉我可选方案。
 请完成你能操作的配置和连接检查。需要我登录、输入密钥或确认系统提示时告诉我点哪里。不要读取或复制凭据，不要修改我的全局客户端配置。
 保留原有授权。首次配置不要开启记忆与历史、命令或实验。保存后核对四个角色，停在发言前，不替我发消息或调用模型测试。
@@ -25,9 +27,9 @@
 
 先看「关于本机」里的芯片与系统版本。已有 Trio 或同桌的用户请先看下方的「更新与数据」，避免装到另一个讨论库。
 
-1. 首次安装下载 [普通包](https://github.com/ustcchy/Deskmate/releases/latest/download/Deskmate-macOS-arm64.zip)，文件名是 `Deskmate-macOS-arm64.zip`。无需克隆源码、运行仓库里的安装脚本、配置 MCP 或安装开发工具。
-2. 将 ZIP 的 SHA-256 与[同一版本发行说明](https://github.com/ustcchy/Deskmate/releases/latest)末尾的值核对。解压后检查应用签名和版本。校验失败时停止安装。
-3. 把 **Trio.app** 拖进「应用程序」再打开。也可放在个人的 `~/Applications/`。遇到同名应用先核对已有版本，保留原文件。
+1. 下载 [Trio-macOS-arm64.dmg](https://github.com/ustcchy/Trio/releases/latest/download/Trio-macOS-arm64.dmg)。首次使用选择普通版。无需下载源码、配置 MCP 或安装开发工具。
+2. 核对 DMG 的 SHA-256 与[同一版本发行说明](https://github.com/ustcchy/Trio/releases/latest)中的对应文件一致。双击打开磁盘映像，里面有应用和「应用程序」快捷方式。校验失败时停止安装。
+3. 将 **Trio.app** 拖到「应用程序」，等待复制完成后推出磁盘映像，从「应用程序」打开 Trio。也可复制到个人的 `~/Applications/`。遇到同名应用先核对已有版本，保留原文件。
 4. Trio 使用本机签名，未经 Apple 公证。若首次打开提示无法验证开发者，确认来源可信后由本人按 [Apple 的说明](https://support.apple.com/zh-cn/102445)操作。不要关闭系统安全检查。
 
 <details>
@@ -44,13 +46,19 @@ if test -x "$cli"; then echo "找到 Trio 使用的 Codex"; else echo "请检查
 if command -v agy >/dev/null || test -x "$HOME/.local/bin/agy"; then echo "找到 agy 候选，仍需在 Trio 检查连接"; else echo "可手选 agy 或先用两个 Codex"; fi
 ```
 
-在下载和解压所在目录运行以下命令。普通版的应用标识应为 `local.tongzhuo.Desk`，版本应与发行标签去掉开头的 `v` 后一致。签名检查用于校验包的完整性。
+在下载目录运行。核对校验值后再挂载。以下以普通版、挂载点 `/Volumes/Trio` 为例，若名称有数字后缀，按挂载命令的实际输出调整。普通版的应用标识应为 `local.tongzhuo.Desk`，版本应与发行标签去掉开头的 `v` 后一致。签名检查用于校验包的完整性。
 
 ```sh
-/usr/bin/shasum -a 256 Deskmate-macOS-arm64.zip
-/usr/bin/codesign --verify --deep --strict --verbose=2 Trio.app
-/usr/bin/plutil -extract CFBundleIdentifier raw -o - Trio.app/Contents/Info.plist
-/usr/bin/plutil -extract CFBundleShortVersionString raw -o - Trio.app/Contents/Info.plist
+/usr/bin/shasum -a 256 Trio-macOS-arm64.dmg
+/usr/bin/hdiutil verify Trio-macOS-arm64.dmg
+# 核对通过后
+/usr/bin/hdiutil attach -readonly -nobrowse Trio-macOS-arm64.dmg
+app="/Volumes/Trio/Trio.app"
+/usr/bin/codesign --verify --deep --strict --verbose=2 "$app"
+/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist"
+/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist"
+# 复制完成后
+/usr/bin/hdiutil detach "/Volumes/Trio"
 ```
 
 </details>
@@ -145,8 +153,9 @@ if command -v agy >/dev/null || test -x "$HOME/.local/bin/agy"; then echo "找�
 
 ## 更新与数据
 
-- 点左下角「更新」查看 [GitHub 正式版](https://github.com/ustcchy/Deskmate/releases)。4.3 起确认后下载已编译的应用并校验、重启。4.1 和 4.2 的更新器仍需本机编译一次，也可手动下载对应版本。
-- 新安装更新后通常位于 `~/Applications/Trio/`，旧快捷方式可能仍指向旧副本。原独立版请在应用内更新或选 [Local 包](https://github.com/ustcchy/Deskmate/releases/latest/download/Deskmate-Local-macOS-arm64.zip)。普通版讨论库位于 `~/Library/Application Support/Tongzhuo/`，独立版使用同级的 `Tongzhuo-Preview/`，两个库不会自动合并。
+- **从 4.4.2 或更早版本升级**　仓库已更名，原更新器可能无法查到新版本。请先保存草稿、等任务结束并按 ⌘Q 退出旧版，再用对应的 DMG 手动安装一次。
+- **普通版与独立版**　普通版安装 [Trio.app](https://github.com/ustcchy/Trio/releases/latest/download/Trio-macOS-arm64.dmg)。原独立版（包括旧的「同桌试用」）请安装 [Trio Local.app](https://github.com/ustcchy/Trio/releases/latest/download/Trio-Local-macOS-arm64.dmg)。它们分别使用 `~/Library/Application Support/Tongzhuo/` 和同级的 `Tongzhuo-Preview/`，讨论库不会自动合并。
+- **后续更新**　4.4.3 起点左下角「更新」，确认后从 [GitHub 正式版](https://github.com/ustcchy/Trio/releases)下载并校验对应的预编译 ZIP，无需自己解压或编译。新安装更新后通常位于 `~/Applications/Trio/` 或 `~/Applications/Trio Local/`，老用户沿用原安装目录。旧快捷方式可能仍指向旧副本。
 - 两个版本共用 `~/Library/Application Support/Trio/config.json`，API 密钥在本机**明文保存**。请勿上传或分享密钥文件、讨论库和登录目录。4.3.2 及更早版本的钥匙串条目不会自动迁移，升级后需要在应用里重新保存一次。
 
 ## 开发

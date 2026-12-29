@@ -451,7 +451,7 @@ async function main(){
   assert.match(await $('#release-notes').innerText(),/<img/);
   assert.equal(await page.locator('#release-notes img').count(),0);
   assert.match(await $('#modal').innerText(),/当前讨论库/);
-  assert.match(await $('#modal').innerText(),/ustcchy\/Deskmate/);
+  assert.match(await $('#modal').innerText(),/ustcchy\/Trio/);
   await checkSaveVisible();await snap('update');
   await resize(390,720);await checkSaveVisible();await snap('update-small');
   await click('#modal .dialog-foot [data-action=cancel]');

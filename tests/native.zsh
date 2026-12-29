@@ -27,7 +27,9 @@ from test_codex_history import sample
 sample(Path(sys.argv[2])/'.codex')
 PY
 installed="$testdir/Applications/同桌"
-app="$installed/同桌 $version.app"
+app="$installed/Trio $version.app"
+# Tagged legacy clients only discover their original filename.
+if [[ $# != 0 ]]; then app="$installed/同桌 $version.app"; fi
 bundle="$app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources/app/web"
 sed 's/local.tongzhuo.Desk/local.tongzhuo.LocalTest/g;s/同桌<\//同桌测试<\//g' "$src/Info.plist" > "$bundle/Info.plist"
@@ -89,7 +91,7 @@ from store import Store
 Store(sys.argv[2]).create('虚构整理测试',body='测试材料，无外部调用。')
 PYTEST
   next="$(/usr/bin/python3 -I -c 'import sys; v=sys.argv[1].split("."); print(".".join(v[:2]+[str(int(v[2])+1 if len(v)>2 else 1)]))' "$version")"
-  new="$installed/同桌 $next.app"
+  new="$installed/Trio $next.app"
   cp -R "$app" "$new"
   /usr/bin/plutil -replace CFBundleShortVersionString -string "$next" "$new/Contents/Info.plist"
 fi

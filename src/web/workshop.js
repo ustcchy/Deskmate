@@ -300,7 +300,7 @@ window.DeskWorkshop=({$,qs,qa,btn,ic,esc,room,rows,withModels,isDemo,name,roles,
      </div>`).join('');
  }
  function digest(includeMarks=false,full=false){
-   const r=current(),out=['# '+room().title,'','> 同桌 · 本机整理 · '+published().length+' 条已发布消息',''];
+   const r=current(),out=['# '+room().title,'','> Trio · 本机整理 · '+published().length+' 条已发布消息',''];
    if(r){
      out.push('## '+r.topic,'',stateName(r)+' · '+name[r.lead]+' 先调研 · 每题 '+r.depth+' 次发言','');
      if(r.materials.length)out.push('固定资料 · '+r.materials.map(id=>'#'+msg(id)?.seq).join('、'),'');
