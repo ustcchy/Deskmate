@@ -37,6 +37,13 @@ module.exports=async({page,$,click,wait,snap,resize,native,pageErrors,external,u
  assert.equal(await $('#m-provider-b').inputValue(),'gemini','no automatic provider switch');
  assert.equal(await $('#m-model-scribe').inputValue(),'gpt-6.2-sol');
  assert.equal(await $('#m-effort-scribe').inputValue(),'low');
+ for(const role of ['chair','a','b']){
+   assert(await $('#m-web-'+role).isChecked());
+   assert(!await $('#m-read-'+role).isChecked());
+ }
+ assert.equal(await $('#m-web-scribe').count(),0);
+ assert(!await $('#m-experiments').isChecked());
+ assert.equal(await $('#m-gpu').inputValue(),'');
  assert.doesNotMatch(await $('#modal').innerText(),/接话|讨论深度/);
  assert.equal(await page.locator('#m-read-scribe').count(),0);
  assert(!await $('#m-read-chair').isChecked());

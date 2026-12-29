@@ -83,6 +83,50 @@ class Meeting(unittest.TestCase):
         self.done(j,dict(seq=j['upto'],note=body,about=about or j['upto']))
         return j
 
+    def test_first_run_permissions_and_role_scoped_search(self):
+        cfg=default_config(MODELS)
+        self.assertEqual([w for w,p in cfg['people'].items() if p['search']],['chair','a','b'])
+        self.assertFalse(cfg['experiments'] or cfg['gpu'])
+        for p in cfg['people'].values():
+            self.assertFalse(p['memory'] or p['commands'])
+            self.assertEqual(p['history'],dict(client='off',desk='off'))
+        self.op('defaults',config=dict(people=dict(chair=dict(search=False),b=dict(search=False))))
+        self.rid=self.s.create()
+        self.op('send',body='请安排能联网的成员查阅资料')
+        chair=self.get('chair')
+        self.assertFalse(chair['search'])
+        self.assertIn('你本人未获联网搜索授权',prompt(chair))
+        self.assertNotIn('本讨论已关闭联网搜索',prompt(chair))
+        self.assertTrue(chair['context']['config']['people']['a']['search'])
+        self.done(chair,dict(action='plan',message='计划',plan=PLAN))
+        self.op('start',revision=1)
+        self.assertTrue(self.reply('a','初稿一')['search'])
+        self.assertFalse(self.reply('b','初稿二')['search'])
+        self.assertFalse(self.get('chair')['search'])
+        self.assertFalse(self.get('scribe')['search'])
+
+    def test_chair_web_and_history_stay_available_across_phases(self):
+        self.op('defaults',config=dict(people=dict(chair=dict(search=True,memory=True,
+            history=dict(client=['demo'],desk='all')))))
+        self.rid=self.s.create()
+        self.op('send',body='先查项目历史和公开资料')
+        planning=self.reply('chair',dict(action='plan',message='计划',plan=PLAN))
+        self.assertIn('开场简短',prompt(planning))
+        self.assertNotIn('不做其他调研',prompt(planning))
+        self.assertFalse(self.st.claim('a',room=self.rid))
+        self.op('aside',who='chair',body='再核查一下',reference=None)
+        ready=self.reply('chair','已核查',side=True)
+        self.op('start',revision=1)
+        self.reply('a','初稿一')
+        self.reply('b','初稿二')
+        live=self.get('chair')
+        for job in (planning,ready,live):
+            self.assertTrue(job['search'] and job['codex_memory'])
+            self.assertFalse(job['commands'])
+            self.assertEqual(job['history'],dict(codex=['demo'],desk='all'))
+            for phrase in ('内置网页搜索','read_codex_history','read_desk_history'):
+                self.assertIn(phrase,prompt(job))
+
     def test_dialogue_plan_consent_defaults_and_switch(self):
         chat=self.st.create('普通讨论')[0]
         config=default_config(MODELS)

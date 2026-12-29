@@ -289,6 +289,7 @@ class SeminarHistory(unittest.TestCase):
                 self.events=queue.Queue()
                 self.results=[]
             def start(self,*args,**options):
+                self.search=args[1]
                 self.options=options
                 return uid(346)
             def call(self,method,params,**kwargs):
@@ -312,6 +313,7 @@ class SeminarHistory(unittest.TestCase):
         host=Host()
         self.op('send',body='核对旧结论')
         metrics=self.generate(self.get(),'CodexHost',host)
+        self.assertTrue(host.search)
         self.assertTrue(host.options['history'] and host.options['desk_history'])
         self.assertEqual([r['success'] for r in host.results],[False,False,True,True])
         self.assertIn('先前结论',str(host.results[2]))

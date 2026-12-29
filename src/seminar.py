@@ -753,7 +753,6 @@ class Seminar:
         if who!='scribe':
             # Both independent drafters see the same starting board even if one worker starts late.
             t['upto']=task['batch'] if task['kind']=='draft' else t['current_seq']
-        search=member['search'] and (who!='chair' or m['state']=='live')
         commands=bool(task['kind']=='experiment' and member['commands'] and m['config']['experiments'])
         codex=member['memory'] and member['provider']=='codex'
         gemini=member['memory'] and member['provider']=='gemini'
@@ -779,7 +778,7 @@ class Seminar:
                     attempt=attempt,started=start,folder=folder,previous=previous,continuing=continuing,
                     codex_memory=codex,gemini_memory=gemini,history=allowed,history_key=key,
                     codex_history=history_scope(allowed.get('codex','off')),pure_mode=True,
-                    search=search,commands=commands,peer_enabled=False)
+                    search=member['search'],commands=commands,peer_enabled=False)
 
     def pending(self,db,job):
         if job['question'] is not None or job['role']=='scribe':
