@@ -104,7 +104,8 @@ class Pairs(unittest.TestCase):
             clients=Clients(self.st)
             self.addCleanup(clients.close)
             wire=RPC if engine=='codex' else AGY
-            with patch('clients.subprocess.Popen',side_effect=lambda args,**kw:popen(
+            with patch('agents.agy_executable',return_value='/mock/agy'), \
+                    patch('clients.subprocess.Popen',side_effect=lambda args,**kw:popen(
                         [sys.executable,'-I','-u','-c',wire],**kw)) as launch,patch('clients.system_proxy',return_value={}),patch('agents.system_proxy',return_value={}):
                 native={}
                 for n in range(2):

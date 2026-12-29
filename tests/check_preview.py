@@ -21,7 +21,8 @@ def check(app):
     bundled={path.relative_to(backend).as_posix() for path in backend.rglob('*') if path.is_file()}
     assert expected<=bundled
     assert bundled==set((source/'bundle.txt').read_text().splitlines())
-    assert (contents/'Resources/agy.json').read_bytes()==(source.parent/'tools/mac.json').read_bytes()
+    python=contents/'Resources/python/bin/python3.12'
+    assert python.is_file() and not (contents/'Helpers/agy').exists() and not (contents/'Resources/agy.json').exists()
     for name in bundled:
         assert (source/name).read_bytes()==(backend/name).read_bytes(),name
     subprocess.run(['/usr/bin/codesign','--verify','--deep','--strict',str(app)],check=True)
@@ -31,7 +32,7 @@ def check(app):
         support=home/'Library'/'Application Support'
         env=dict(HOME=tmp,PATH='/usr/bin:/bin',LANG='en_US.UTF-8')
         def run(*requests):
-            p=subprocess.run([sys.executable,'-IB',str(backend/'desk.py'),'desktop','--offline-stats'],
+            p=subprocess.run([python,'-IBS',str(backend/'desk.py'),'desktop','--offline-stats'],
                              input=''.join(json.dumps(x)+'\n' for x in requests),text=True,capture_output=True,
                              cwd=tmp,env=env,check=True,timeout=12)
             answers=[json.loads(line) for line in p.stdout.splitlines()]
@@ -53,6 +54,7 @@ def check(app):
         assert all(people[k]['history']==dict(client='off',desk='off') for k in ('a','b','scribe'))
         assert (support/'Tongzhuo-Preview'/'discussions.sqlite3').is_file()
         assert not (support/'Tongzhuo').exists() and not (home/'Applications').exists()
+        subprocess.run(['/usr/bin/codesign','--verify','--deep','--strict',str(app)],check=True)
         print('PASS preview uses independent database, retains history scopes without sending and refuses production updates')
 
 

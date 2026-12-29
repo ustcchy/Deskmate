@@ -135,6 +135,14 @@
   </aside>
 </div>
 <div id="meeting" class="shell" hidden>
+  <section id="m-reader" aria-label="完整研讨报告" hidden>
+    <header>
+      <button class="btn subtle" data-icon="bubble" data-action="m-conversation">返回对话</button>
+      <strong id="m-reader-title"></strong>
+      <button class="btn subtle" data-icon="download" data-action="m-export" data-kind="report" aria-label="导出 Markdown">导出</button>
+    </header>
+    <div id="m-report-scroll" tabindex="0"><div role="article" class="m-report"></div></div>
+  </section>
   <button class="scrim" data-action="m-close" aria-label="关闭面板" tabindex="-1"></button>
   <aside class="rail" id="m-rail">
     <div class="brand"><img src="brand.svg" alt="" width="34" height="34"><span>Trio</span><small id="m-version"></small>
@@ -160,6 +168,7 @@
     <header class="m-header">
       <button class="icon-btn rail-open" data-icon="leftPanel" data-action="m-rail" title="研讨列表"></button>
       <div class="m-title"><button id="m-title" data-action="m-rename">新研讨</button><span id="m-state"></span></div>
+      <button id="m-read-report" class="btn" data-action="m-report" data-icon="notebook" disabled>完整报告</button>
       <button class="icon-btn" data-icon="search" title="搜索本场原文" data-action="m-search"></button>
       <button class="icon-btn" data-icon="more" title="更多操作" data-action="m-more" id="m-more"></button>
       <button class="icon-btn" data-icon="rightPanel" title="研讨侧栏" data-action="m-panel" id="m-panel-button"></button>
@@ -197,7 +206,7 @@
       <button role="tab" aria-controls="m-stats" data-action="m-tab" data-tab="stats">统计</button>
       <button role="tab" aria-controls="m-minutes" data-action="m-tab" data-tab="minutes">会议纪要</button>
       <button role="tab" aria-controls="m-private" data-action="m-tab" data-tab="private">侧边对话</button>
-      <button role="tab" aria-controls="m-plan" data-action="m-tab" data-tab="plan">研讨要求</button>
+      <button role="tab" aria-controls="m-plan" data-action="m-tab" data-tab="plan">议程</button>
       <button class="icon-btn close-inspector" data-icon="x" data-action="m-panel" title="收起研讨侧栏"></button>
     </header>
     <div class="m-scroll" role="tabpanel" tabindex="0" id="m-minutes" hidden></div>

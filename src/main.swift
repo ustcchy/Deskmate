@@ -15,6 +15,12 @@ private let runtimeHome = NSHomeDirectory()
 #endif
 private let runtimeEnvironment = ["PATH":"/usr/bin:/bin","HOME":runtimeHome,"LANG":"en_US.UTF-8"]
 
+// A 4.2 source-based update can still use the previous system interpreter.
+private let backendPython:URL = {
+    let python=Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/python/bin/python3.12")
+    return FileManager.default.isExecutableFile(atPath:python.path) ? python : URL(fileURLWithPath:"/usr/bin/python3")
+}()
+
 // The child can only receive JSON through its inherited pipes. No requests in process arguments.
 private final class DeskPipe {
     private let task = Process()
@@ -26,8 +32,8 @@ private final class DeskPipe {
 
     func start(_ resources: URL) throws {
         let py = resources.appendingPathComponent("desk.py")
-        task.executableURL=URL(fileURLWithPath: "/usr/bin/python3")
-        var args=["-I",py.path]
+        task.executableURL=backendPython
+        var args=["-IBS",py.path]
         #if DESK_TEST
         args+=["--home",testRoot.appendingPathComponent("db").path]
         #endif
@@ -95,7 +101,7 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         do { try pipe.start(resources) } catch {
             let alert=NSAlert()
             alert.messageText="Trio 无法启动"
-            alert.informativeText="请检查本机 /usr/bin/python3 是否可用，以及 Trio 应用是否完整。"
+            alert.informativeText="请检查 Trio 应用是否完整，必要时请重新下载。"
             alert.runModal()
             NSApp.terminate(nil)
             return
@@ -177,14 +183,24 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
             let active=NSRunningApplication.runningApplications(withBundleIdentifier:id)
                 .compactMap { $0.bundleURL?.path }
             let task=Process()
-            task.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
+            task.executableURL=backendPython
             task.environment=runtimeEnvironment
             task.currentDirectoryURL=resources
-            task.arguments=["-I",resources.appendingPathComponent("releases.py").path,"retire"]+active
+            task.arguments=["-IBS",resources.appendingPathComponent("releases.py").path,"retire"]+active
             task.standardInput=FileHandle.nullDevice
             task.standardOutput=FileHandle.nullDevice
             task.standardError=FileHandle.nullDevice
             try? task.run()
+        case "choose-agy":
+            let panel=NSOpenPanel()
+            panel.title="选择已安装的 Antigravity CLI（agy）"
+            panel.prompt="选择"
+            panel.showsHiddenFiles=true
+            panel.canChooseDirectories=false
+            panel.beginSheetModal(for:window) { [self] result in
+                guard result == .OK,let url=panel.url,url.isFileURL else {replyHandler(["cancelled":true],nil);return}
+                pipe.request(["action":"select_agy","path":url.path],reply:replyHandler)
+            }
         case "agent-console":
             NSWorkspace.shared.open(URL(string:"https://platform.deepseek.com/api_keys")!)
             replyHandler(["ok":true],nil)

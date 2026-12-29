@@ -1,0 +1,14 @@
+{
+  "version": "4.3",
+  "inputs": "7cb6c17effaee7982a1501d597648e443a9dc5a26b6133c280733ae9c5e7948b",
+  "assets": {
+    "Deskmate-macOS-arm64.zip": {
+      "size": 11107604,
+      "sha256": "b352e0a4d3b7393671ab909ceb73241caa44d210e0a645900f204cb182f7d96a"
+    },
+    "Deskmate-Local-macOS-arm64.zip": {
+      "size": 11107601,
+      "sha256": "9f69e8a44aea72e2120386bc9be30fb02d05bd16702ee11a7b7446221b1c7f30"
+    }
+  }
+}

@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 
-from agents import (CODEX, AGY, Stream, speaker_key, client_env, codex_turn, client_error, Disconnected, SignInRequired, gemini_command,
+from agents import (CODEX, agy_executable, Stream, speaker_key, client_env, codex_turn, client_error, Disconnected, SignInRequired, gemini_command,
                     gemini_payload, mention_text, split_answer, system_proxy, terminate, token_usage)
 from store import DEFAULT_DIR, SESSION_ID, DeskError, private_dir, now, provider
 from releases import VERSION, PREVIEW
@@ -120,7 +120,7 @@ def remove_saved(root,folders,sessions):
             continue
         try:
             command=[str(CODEX),'delete','--force',sid] if role=='codex' else [
-                str(AGY),'conversations','clean','--yes',sid]
+                str(agy_executable()),'conversations','clean','--yes',sid]
             subprocess.run(command,cwd=root,env=codex_env(root) if role=='codex' else client_env(),
                            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                            check=True,timeout=10)
@@ -734,7 +734,7 @@ class Clients:
     def _check_gemini(self):
         try:
             with tempfile.TemporaryDirectory(prefix='desk-status-') as folder:
-                p=subprocess.run([str(AGY),'login','--status'],cwd=folder,env=client_env(),
+                p=subprocess.run([str(agy_executable()),'login','--status'],cwd=folder,env=client_env(),
                                  stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                                  timeout=18,text=True,errors='replace')
             if p.returncode and isinstance(client_error(p.stdout,'gemini'),Disconnected):
@@ -792,7 +792,7 @@ class Clients:
                         status=self.signin(start=True)
                         proc=self.login_proc if status=='pending' else None
                     else:
-                        proc=subprocess.Popen([str(AGY),'login'],env=client_env(),cwd=self.store.root,
+                        proc=subprocess.Popen([str(agy_executable()),'login'],env=client_env(),cwd=self.store.root,
                             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                             start_new_session=True)
                     if not proc or proc.wait(timeout=240):

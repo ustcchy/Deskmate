@@ -330,7 +330,13 @@ async function main(){
     assert.match(await $('#m-intro').innerText(),/Codex 和 Gemini/);
     await snap('trio');
     await click('[data-action=m-settings]');
-    await click('[data-page-link=custom]');
+    assert.deepEqual(await page.locator('[data-page-link]').allTextContents(),['通用','模型与连接']);
+    await click('[data-page-link=agents]');
+    assert.equal(await page.locator('.m-agent-card:visible').count(),4);
+    await snap('trio-agents');
+    await resize(390,720);await snap('trio-agents-narrow');
+    assert(await page.evaluate(()=>document.querySelector('.m-form-scroll').scrollWidth<=document.querySelector('.m-form-scroll').clientWidth+1));
+    await resize(1440,900);
     await $('#m-api-label').fill('Qwen');await $('#m-api-url').fill('https://example.com/v1');
     await $('#m-api-model').fill('model-2');
     await click('[data-page-link=general]');await $('#m-provider-b').selectOption('custom');
@@ -366,7 +372,7 @@ async function main(){
   await click('#modal .dialog-foot [data-action=cancel]');
   await $('#modal').waitFor({state:'hidden'});await resize(1440,900);
   assert.deepEqual(updatesSeen.splice(0).map(r=>r.action),['update_check','update_status']);
-  updateReplies=[offer,{state:'installing',message:'正在本机编译…'},{state:'ready',ticket:offer.ticket},{error:'仍有回复正在生成'}];
+  updateReplies=[offer,{state:'installing',message:'正在校验应用…'},{state:'ready',ticket:offer.ticket},{error:'仍有回复正在生成'}];
   await click('#update');await $('#release-notes').waitFor();
   await click('#modal [data-action=confirm]');await $('#update-phase').waitFor();
   await page.waitForFunction(()=>document.querySelector('#modal').innerText.includes('仍有回复'));

@@ -209,14 +209,37 @@
 .m-aside-entry{font-size:13.5px;line-height:1.75;margin-bottom:24px}
 .m-prompt{padding:9px 11px;background:var(--mine);border-radius:12px;margin-bottom:12px}
 dialog.m-config{width:min(942px,95vw);overflow:hidden}
-dialog.m-report-modal{width:min(780px,94vw);overflow:hidden}
-#modal:is(.m-config,.m-report-modal) #modal-body{display:flex;flex-direction:column;max-height:89dvh;padding:0;--inset:26px}
-#modal:is(.m-config,.m-report-modal) .dialog-top{padding:20px var(--inset) 16px;margin:0;flex:none}
-#modal:is(.m-config,.m-report-modal) .dialog-foot{padding:14px var(--inset);border-top:1px solid var(--line);margin:0;flex:none}
-#modal:is(.m-config,.m-report-modal) #modal-error{margin-inline:var(--inset)}
-.m-form-scroll,.m-report{overflow:auto;min-height:0;padding:0 var(--inset) 20px;overscroll-behavior:contain}
-.m-report{margin-top:0}
-.m-report .msg-body{font-size:14.5px;line-height:1.88;user-select:text}
+#modal.m-config #modal-body{display:flex;flex-direction:column;max-height:89dvh;padding:0;--inset:26px}
+#modal.m-config .dialog-top{padding:20px var(--inset) 16px;margin:0;flex:none}
+#modal.m-config .dialog-foot{padding:14px var(--inset);border-top:1px solid var(--line);margin:0;flex:none}
+#modal.m-config #modal-error{margin-inline:var(--inset)}
+.m-form-scroll{overflow:auto;min-height:0;padding:0 var(--inset) 20px;overscroll-behavior:contain}
+#m-read-report{padding:7px 11px;min-height:32px;font-size:13px;gap:6px;flex:none}
+#m-read-report:disabled{opacity:1;background:var(--sub);color:var(--soft);border-color:var(--line)}
+#m-read-report:enabled{background:var(--brand);border-color:var(--brand);color:var(--onBrand)}
+#m-read-report:enabled:hover{filter:brightness(.93)}
+#meeting.reading>:not(#m-reader){display:none!important}
+#m-reader{width:100%;min-width:0;height:100%;display:flex;flex-direction:column;background:var(--paper)}
+#m-reader>header{display:flex;align-items:center;gap:20px;justify-content:space-between;flex:none;height:var(--bar);border-bottom:1px solid var(--line);padding:0 var(--gutter)}
+#m-reader>header strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;min-width:0}
+#m-reader>header button{flex:none}
+#m-report-scroll{overflow:auto;min-height:0;outline:none;overscroll-behavior:contain;flex:1}
+.m-report{width:min(100%,1160px);margin:0 auto;padding:clamp(24px,4vw,55px) var(--gutter) 12vh}
+.m-report .msg-body{font-size:16px;line-height:1.98;user-select:text;overflow-wrap:anywhere}
+.m-report .msg-body h2{font-size:1.35em;margin:1.7em 0 .6em;letter-spacing:.01em}
+.m-report .msg-body h2:first-child{margin-top:0}
+.m-plan-fold{border-top:1px solid var(--line);overflow-wrap:anywhere;font-size:13px;line-height:1.65}
+.m-plan-fold>summary{font-size:13px;font-weight:560;padding:14px 0;cursor:pointer}
+.m-plan-fold>div{padding-bottom:14px}
+.m-plan-fold .m-block h4{margin:4px 0}
+.m-focus{background:var(--sub);padding:15px 16px;margin:0 0 18px;border-radius:13px;overflow-wrap:anywhere}
+.m-focus small{color:var(--brandInk);font-weight:550}
+.m-focus h4{font-size:15px;margin:7px 0 14px;line-height:1.5}
+.m-task{font-size:13px;line-height:1.6;margin-top:10px}
+.m-task b{display:block;color:var(--brandInk);margin-bottom:2px;font-size:12px}
+.m-task summary{cursor:pointer}
+.m-task details[open] summary{font-size:0}
+.m-task details[open] summary:after{content:"收起";color:var(--dim);font-size:12px}
 .m-report .msg-body p,.m-report .msg-body strong{font-size:inherit;line-height:inherit}
 .m-report .msg-body strong{display:inline;margin:0}
 .m-report .msg-body p{white-space:normal}
@@ -270,7 +293,7 @@ dialog.m-report-modal{width:min(780px,94vw);overflow:hidden}
  #m-compose .send-hint:not([hidden])+#m-send{margin-left:auto}
  .m-confirm .m-block{display:block}
  .m-confirm .m-block h4{margin-bottom:5px}
- #modal:is(.m-config,.m-report-modal) #modal-body{--inset:15px}
+ #modal.m-config #modal-body{--inset:15px}
  .m-config-group{padding:12px}
  .m-config .m-selectors{gap:5px;grid-template-columns:1fr 1.55fr .7fr}
  .m-config .m-selectors select{padding-inline:2px;font-size:12px}
@@ -313,20 +336,28 @@ dialog.m-report-modal{width:min(780px,94vw);overflow:hidden}
 .m-long-note>summary{cursor:pointer;overflow-wrap:anywhere}
 .m-long-note[open]>summary{font-size:0}
 .m-long-note[open]>summary:after{content:"收起";font-size:12px;color:var(--dim)}
-dialog.m-config{width:min(1050px,96vw)}
-.m-config-shell{display:flex;min-height:0;padding:0 0 10px}
-.m-config-shell .m-form-scroll{flex:1;min-width:0}
-.m-config-nav{display:flex;flex-direction:column;gap:4px;padding:0 12px 0 18px;flex:none;width:158px;border-right:1px solid var(--line)}
-.m-config-nav button{padding:10px;border-radius:9px;justify-content:start;font-size:13.5px;color:var(--dim)}
-.m-config-nav button[aria-pressed=true]{background:var(--active);color:var(--brandInk);font-weight:600}
-.m-agent-page{min-height:min(440px,55vh);max-width:690px}
-.m-agent-page>h3{font-size:18px;margin:5px 0 10px}
-.m-agent-page .field{margin:16px 0 4px}
-.m-agent-page .field textarea{min-height:84px;resize:vertical}
-.m-account{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:16px 0}
-.m-account span{color:var(--dim);font-size:12.5px}
-.m-account [data-state=ready]{color:var(--brandInk)}
-.m-account [data-state=login],.m-account [data-state=network]{color:var(--honey)}
+dialog.m-config{width:min(970px,96vw)}
+.m-config-shell{display:flex;flex-direction:column;min-height:0;padding:0 0 6px}
+.m-config-shell .m-form-scroll{min-width:0}
+.m-config-nav{display:flex;gap:3px;padding:4px;margin:0 var(--inset) 16px;align-self:flex-start;flex:none;background:var(--hover);border-radius:11px}
+.m-config-nav button{padding:7px 20px;border-radius:8px;font-size:13px;color:var(--dim)}
+.m-config-nav button[aria-pressed=true]{background:var(--paper);color:var(--brandInk);box-shadow:0 1px 4px #142a2214;font-weight:600}
+.m-agent-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;align-items:stretch}
+.m-agent-card{min-width:0;padding:15px 17px;border-radius:15px;background:var(--sub);border:1px solid var(--line)}
+.m-agent-card>h3{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:620;margin:0 0 6px}
+.m-agent-card>h3 span{margin-left:auto;font-size:11.5px;font-weight:470;color:var(--dim);text-align:right}
+.m-agent-card>h3 [data-state=ready]{color:var(--brandInk)}
+.m-agent-card>h3 :is([data-state=login],[data-state=network],[data-state=unavailable]){color:var(--honey)}
+.m-agent-card .m-muted{margin:5px 0}
+.m-agent-card .field{margin:9px 0 0;min-width:0}
+.m-agent-card .field :is(input,textarea){font-size:13px;width:100%;min-height:32px;padding:7px 9px;background:var(--paper)}
+.m-agent-card .field textarea{height:54px;resize:vertical}
+.m-agent-card .field label{font-size:12px;line-height:1.2;color:var(--dim);font-weight:500}
+.m-account{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:11px 0}
+.m-account .btn{padding:6px 9px;min-height:30px;font-size:12px;gap:5px}
+.m-account .i{width:14px;height:14px}
+.m-connection-fields{display:grid;grid-template-columns:.83fr 1.15fr 1.7fr;gap:8px}
+.m-connection-fields .field{margin:0}
 .m-config .m-config-tip{margin:0 0 13px}
 .m-config p.m-privacy{margin:15px 0 0;font-size:12px}
 .m-config .m-own{display:block;color:var(--dim);font-size:12px}
@@ -334,13 +365,15 @@ dialog.m-config{width:min(1050px,96vw)}
 .m-config .m-default-skill{margin:5px 0;overflow-wrap:anywhere}
 .m-config-group h3 span:last-child{overflow-wrap:anywhere}
 .m-tabs [role=tab]{white-space:nowrap;padding-inline:6px}
-@media(max-width:940px){
- .m-config-shell{flex-direction:column}
- .m-config-nav{flex-direction:row;width:auto;gap:3px;border:0;padding:0 var(--inset) 12px;overflow-x:auto}
- .m-config-nav button{font-size:12px;padding:7px;flex:none;white-space:nowrap}
-}
 @media(max-width:760px){
- #m-form{grid-template-columns:minmax(0,1fr)}
+ .m-connection-fields{grid-template-columns:1fr 1.6fr}
+ .m-connection-fields .field:last-child{grid-column:1/-1}
+ #m-form,.m-agent-grid{grid-template-columns:minmax(0,1fr)}
+ #m-read-report{font-size:12px;padding:4px 7px;gap:4px}
+ #m-read-report .i{display:none}
+ .m-header{gap:4px}
+ #m-reader>header{gap:8px}
+ .m-report .msg-body{font-size:15px}
  #m-targets button{max-width:7em}
  #m-targets:not(:empty)+#m-route{display:none}
  .m-config .m-selectors{grid-template-columns:1.15fr 1.4fr .86fr}

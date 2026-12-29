@@ -273,7 +273,7 @@ class SeminarHistory(unittest.TestCase):
     def generate(self,job,client,fake):
         pool=clients.Clients(self.st)
         self.addCleanup(pool.close)
-        with patch('clients.'+client,return_value=fake):
+        with patch('agents.agy_executable',return_value='/mock/agy'),patch('clients.'+client,return_value=fake):
             summary,answer=pool.generate(job,lambda *a:self.st.progress(job,*a),self.stop)
         self.assertEqual(summary,'')
         self.st.finish(job,answer)

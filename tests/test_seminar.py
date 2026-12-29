@@ -562,7 +562,8 @@ class Meeting(unittest.TestCase):
         clients=Clients(self.st)
         for code,note,expected in [(1,'could not verify saved credentials: EOF','network'),
                                    (1,'Not signed in','login'),(0,'Signed in successfully','ready')]:
-            with patch('clients.subprocess.run',return_value=Mock(returncode=code,stdout=note+' private@example.com')) as run, \
+            with patch('clients.agy_executable',return_value='/mock/agy'), \
+                    patch('clients.subprocess.run',return_value=Mock(returncode=code,stdout=note+' private@example.com')) as run, \
                     patch('clients.client_env',return_value={}):
                 clients._check_gemini()
                 self.assertEqual(run.call_args[0][0][1:],['login','--status'])

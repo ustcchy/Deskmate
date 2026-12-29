@@ -1929,7 +1929,7 @@ async function checkUpdate(phase){
    dialog({title:'Trio '+result.version+' 可更新',icon:'update',wide:true,cancel:'稍后',
      content:`<div class="release-source"><b>${esc(result.current)} → ${esc(result.version)}</b><span>${esc(origin)}</span></div>
        <div id="release-notes" class="modal-copy" tabindex="0">${esc(result.notes)}</div>
-       <p>${result.sha?'将下载源码，在这台 Mac 上编译并重启。':'将重启并打开本机新版。'}${scope}</p>`,
+       <p>${result.sha?'将下载编译好的 Mac 应用，校验后重启。':'将重启并打开本机新版。'}${scope}</p>`,
      ok:result.sha?'下载更新并重启':'切换并重启',run:()=>installUpdate(result)});
  }catch(e){
    if(!modal.open||!phase.isConnected)return;
@@ -1950,7 +1950,7 @@ async function exec(action,el){
  if(action==='m-enter'){saveDraft();saveSide();menusOff();closeDrawers()}
  if(action.startsWith('m-'))return seminar.act(action.slice(2),el);
  if(seminar.active&&action==='guide')return dialog({title:'用 Trio 开始研讨',icon:'notebook',
-   content:'<p>在全局设置里登录 Agent，设置默认能力。新建研讨后，点「选择成员与分工」可以为这一场单独调整。</p><p>告诉主持人要研究的问题，确认计划后开会。开会后可请主持人改名，用 @ 点名，点纪要里的序号回到原文。</p>'});
+   content:'<p>在「全局设置 → 模型与连接」登录 Agent，设置默认能力。新建研讨后，点「选择成员与分工」可以为这一场单独调整。</p><p>告诉主持人要研究的问题，确认计划后开会。开会后可请主持人改名，用 @ 点名，点纪要里的序号回到原文。</p>'});
  if(seminar.active&&action==='privacy')return dialog({title:'隐私与存储',icon:'lock',
    content:'<p>研讨记录保存在本机。筹备消息交给主持人，开会后共享公开材料。侧边对话只交给对应成员，不进入纪要。</p><p>启用记忆与历史后，查阅结果会发给对应服务。API 成员无法读取本机历史。请确认服务可信，密钥只在系统钥匙串中保存。</p>'});
  if(seminar.active&&['new','preferences','search','find-all'].includes(action))

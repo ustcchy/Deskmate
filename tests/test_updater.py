@@ -223,18 +223,64 @@ class SourceUpdate(unittest.TestCase):
                 updater.install(NEXT, SHA, lambda _: None)
             fetch.assert_not_called()
 
-    def test_bad_download_and_build_failure_leave_original_and_no_installer(self):
+    def test_invalid_mac_download_preserves_old_release(self):
         old = releases.build_target()
         old.mkdir()
-        for data in [b'broken', archive()]:
-            with patch.object(updater, 'check_space'), patch.object(updater, 'download', return_value=data), \
+        for data in [b'broken',archive()]:
+            spec = dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+            manifest = dict(version=NEXT, assets={updater.APP_ARCHIVES[0]:spec})
+            with patch.object(updater, 'download', side_effect=[json.dumps(manifest),data]), \
                     patch.object(updater, 'latest_tag', return_value=(NEXT, SHA)), \
-                    patch.object(updater, 'verify_sources'), \
-                    patch.object(updater, 'build', side_effect=ReleaseError('编译失败')) as build:
+                    patch.object(releases, 'publish') as publish:
                 with self.assertRaises(ReleaseError):
                     updater.install(NEXT, SHA, lambda _: None)
-                self.assertEqual(build.called, data != b'broken')
+                publish.assert_not_called()
                 self.assertEqual(list(self.dist.iterdir()), [old])
+
+    def test_checks_binary_digest_version_and_edition_before_extracting(self):
+        for preview in [True,False]:
+            name=updater.APP_ARCHIVES[int(preview)]
+            good=dict(size=4, sha256=hashlib.sha256(b'test').hexdigest())
+            for key,version,spec in [(name,NEXT,dict(good,sha256='0'*64)),(name,'1.0',good),
+                                    ('unknown',NEXT,good),(name,NEXT,dict(good,size=99*updater.MIB))]:
+                manifest=dict(version=version,assets={key:spec})
+                with patch.object(releases,'PREVIEW',preview), \
+                        patch.object(updater,'download',side_effect=[json.dumps(manifest),b'test']) as get:
+                    with self.assertRaises(ReleaseError):
+                        updater.fetch_app(NEXT,SHA,lambda _:None)
+                    self.assertIn(SHA,get.call_args_list[0][0][0])
+                    if get.call_count > 1:
+                        self.assertEqual(get.call_args[0][0],updater.ASSET_BASE+NEXT+'/'+name)
+
+    def test_binary_rejects_links_absolute_and_parent_paths(self):
+        for filename,kind in [('../escape',stat.S_IFREG),('/tmp/escape',stat.S_IFREG),
+                              ('alias',stat.S_IFLNK),('dir\\escape',stat.S_IFREG)]:
+            stream=io.BytesIO()
+            with zipfile.ZipFile(stream,'w') as z:
+                entry=zipfile.ZipInfo('Trio.app/Contents/'+filename)
+                entry.external_attr=(kind|0o755)<<16
+                z.writestr(entry,'bad')
+            with tempfile.TemporaryDirectory(dir=self.root) as tmp, self.assertRaises(ReleaseError):
+                updater.unpack_app(stream.getvalue(),Path(tmp),NEXT)
+
+    def test_local_gemini_uses_verified_executable_or_reports_missing(self):
+        import agents
+        path=self.root/'agy'
+        selected=self.root/'config/agy-path'
+        with patch.object(agents,'AGY_PATH',selected),patch.object(agents,'_google_signed',return_value=False) as sign, \
+                patch.object(agents,'_agy_paths',return_value=[path]):
+            with self.assertRaises(FileNotFoundError):
+                agents.agy_executable()
+            path.write_text('fixture')
+            path.chmod(0o700)
+            with self.assertRaises(agents.DeskError):
+                agents.select_agy(str(path))
+            self.assertFalse(selected.exists())
+            sign.return_value=True
+            agents.select_agy(str(path))
+            self.assertEqual(selected.read_text(),str(path))
+            self.assertEqual(agents.agy_executable(),path)
+            self.assertFalse(selected.stat().st_mode&0o077)
 
     def test_publish_preserves_existing_items_and_rolls_back_own_receipt_on_failure(self):
         target = releases.build_target(NEXT)

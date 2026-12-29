@@ -391,7 +391,8 @@ class ClientTests(unittest.TestCase):
 
     def test_command_flags_never_auto_accept_everything(self):
         for enabled in [True,False]:
-            args=agents.gemini_command(self.p['gemini'],enabled,enabled)
+            with patch('agents.agy_executable',return_value='/mock/agy'):
+                args=agents.gemini_command(self.p['gemini'],enabled,enabled)
             self.assertIn('--sandbox',args)
             self.assertEqual(args[args.index('--mode')+1],'auto')
             self.assertNotIn('--dangerously-skip-permissions',args)
@@ -550,7 +551,7 @@ class ClientTests(unittest.TestCase):
             dispatch(self.st,dict(room=self.room,action='delete',value='其他'))
         self.assertTrue(old.work.exists())
         self.clients.drop(self.room)
-        with patch('clients.subprocess.run') as clean:
+        with patch('clients.agy_executable',return_value='/mock/agy'),patch('clients.subprocess.run') as clean:
             answer=dispatch(self.st,dict(room=self.room,action='delete',value='测试'))
             self.assertFalse(answer['cleanupFailed'])
             self.assertEqual(clean.call_args.args[0][1:],['conversations','clean','--yes',old.native])

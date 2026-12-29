@@ -1,16 +1,80 @@
 """Public web search, discussion prompts and display-safe client events."""
+from functools import lru_cache
 import json
+import tempfile
+from official import GOOGLE_REQUIREMENT
 import os
 from pathlib import Path
 import re
 import signal
 import subprocess
 import time
-from store import DeskError, PEER, LABELS, SEAT, flagged, now, provider
+from store import private_dir, DeskError, PEER, LABELS, SEAT, flagged, now, provider
 
 ROOT=Path(__file__).resolve().parent
 CODEX=Path('/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex')
-AGY=ROOT.parents[1]/'Helpers/agy' if ROOT.name=='app' else ROOT.parent/'.runtime/agy'
+AGY_PATH=Path.home()/'Library/Application Support/Trio/agy-path'
+
+
+@lru_cache(maxsize=8)
+def _google_signed(binary,device,inode,ctime,size):
+    # Revalidate after any replacement, including upgrades of a symlink target.
+    try:
+        return subprocess.run(['/usr/bin/codesign','--verify','--strict',GOOGLE_REQUIREMENT,binary],
+                              capture_output=True,timeout=20).returncode==0
+    except (OSError,subprocess.SubprocessError):
+        return False
+
+
+def _verified_agy(path):
+    try:
+        if not path.is_absolute() or path.name not in ('agy','antigravity'):
+            return None
+        binary=path.resolve(strict=True)
+        info=binary.stat()
+        if binary.is_file() and os.access(binary,os.X_OK) and _google_signed(
+                binary,info.st_dev,info.st_ino,info.st_ctime_ns,info.st_size):
+            return binary
+    except (OSError,ValueError,RuntimeError):
+        pass
+    return None
+
+
+def select_agy(path):
+    if not isinstance(path,str) or not _verified_agy(Path(path)):
+        raise DeskError('请选择已安装且通过 Google 签名验证的 Antigravity CLI（agy）。')
+    folder=private_dir(AGY_PATH.parent)
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        file=Path(tmp)/'agy-path'
+        file.write_text(path)
+        file.chmod(0o600)
+        file.replace(AGY_PATH)
+
+
+def _agy_paths():
+    try:
+        if AGY_PATH.is_file() and not AGY_PATH.is_symlink() and AGY_PATH.stat().st_size<=4096:
+            yield Path(AGY_PATH.read_text())
+    except (OSError,UnicodeError):
+        pass
+    for name in ('.local/bin/agy','.antigravity/antigravity/bin/agy','.antigravity/bin/agy',
+                 '.gemini/antigravity/bin/agy','/opt/homebrew/bin/agy','/usr/local/bin/agy'):
+        yield Path.home()/name
+    if ROOT.name=='app':
+        yield ROOT.parents[1]/'Helpers/agy'  # Compatibility with a 4.2 source upgrade.
+        yield ROOT.parents[3]/'.runtime/agy'
+    else:
+        yield ROOT.parent/'.runtime/agy'
+
+
+def agy_executable():
+    for path in _agy_paths():
+        binary=_verified_agy(path)
+        if binary:
+            return binary
+    raise FileNotFoundError('未找到 agy，请在「全局设置 → 模型与连接 → Gemini」选择本机 CLI。')
+
+
 LEVELS=('minimal','low','medium','high','xhigh','max','ultra')
 # This build's agy models output. Each effort is a separate, complete model slug.
 GEMINI={'gemini-4-neon':('Gemini Neon',4),'gemini-4-carbon':('Gemini Carbon',3),
@@ -264,7 +328,11 @@ def gemini_command(profile,search,commands):
     else:
         deny+=['read_url(*)']
     settings={'permissions':{'allow':['read_url(*)'] if search else [],'deny':deny},'showThinking':False}
-    return [str(AGY),'--no-server','--disable-slash-commands','--model',profile['model']+'-'+profile['effort'],
+    try:
+        cli=agy_executable()
+    except FileNotFoundError as exc:
+        raise DeskError(str(exc)) from exc
+    return [str(cli),'--no-server','--disable-slash-commands','--model',profile['model']+'-'+profile['effort'],
             '--mode','auto','--sandbox','--settings',json.dumps(settings),
             '--input-format','stream-json','--output-format','stream-json','--print-timeout','0s']
 
@@ -303,11 +371,11 @@ def client_error(raw,role):
         return Disconnected('Antigravity 连接中断，登录状态尚未确认。请检查网络和代理后重试。')
     # An expired token may be reported as "failed to read rate limits: 401".
     if role=='codex' and re.search(r'\b401\b|token.*(?:expired|revoked|reused)|unauthenticated|not logged',raw,re.I):
-        return SignInRequired('Codex 登录已失效，请在「全局设置 → Codex」重新登录。')
+        return SignInRequired('Codex 登录已失效，请在「全局设置 → 模型与连接 → Codex」重新登录。')
     if re.search('quota|rate limit|usage limit|resource_exhausted|too many requests|429',raw,re.I):
         return DeskError(label+' 额度不足或请求过于频繁，请稍后重试。')
     if re.search('401|403|unauthenticated|not logged|login|log in|sign in|authentication|unauthorized|permission_denied',raw,re.I):
-        return DeskError('请在「全局设置 → Codex」检查登录和模型权限。' if role=='codex' else '请检查 Antigravity 的登录状态和模型权限，再重试。')
+        return DeskError('请在「全局设置 → 模型与连接 → Codex」检查登录和模型权限。' if role=='codex' else '请检查 Antigravity 的登录状态和模型权限，再重试。')
     if re.search('invalid model|not supported|unknown model|model_not_found|unsupported|not recognized|invalid value',raw,re.I):
         return DeskError(label+' 当前无法使用所选型号或强度，请在设置中更换后重试。')
     if re.search('network|connect|dns|proxy|timeout|timed out|resolve|stream disconnected',raw,re.I):

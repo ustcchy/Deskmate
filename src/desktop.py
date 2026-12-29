@@ -8,7 +8,7 @@ import updater
 import codex_history
 import seminar_history
 from store import DeskError, clean, MAX_BODY
-from agents import catalog, validate, system_proxy
+from agents import select_agy, catalog, validate, system_proxy
 from turns import Runner
 from clients import storage_size,remove_saved
 
@@ -38,6 +38,9 @@ def dispatch(st,p,runner=None,models=None):
     if not isinstance(p,dict):
         raise DeskError('请求格式有误。')
     act=p.get('action')
+    if act=='select_agy':
+        select_agy(p.get('path'))
+        return dict(ok=True)
     room=p.get('room','')
     if not isinstance(room,str):
         raise DeskError('请选择一个讨论。')

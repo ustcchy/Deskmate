@@ -1,5 +1,4 @@
-"""Publish only the shareable installer for a version already pushed to the public repository."""
-import hashlib
+"""Publish only previously compiled, verified release assets for an existing public tag."""
 import json
 from pathlib import Path
 import plistlib
@@ -8,13 +7,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from share import ROOT, pack
+from share import ROOT, OUTPUT, APP_ARCHIVES, verify
 
 REPO = 'ustcchy/Deskmate'
-ASSET = 'Deskmate-macOS-arm64.zip'
+ASSET = APP_ARCHIVES[0]
 
 
 def git(*args):
@@ -54,25 +52,19 @@ def publish():
     title, _, changes = sections[1].strip().partition('\n')
     gh = shutil.which('gh') or str(Path.home() / '.local/bin/gh')
     with tempfile.TemporaryDirectory(prefix='desk-release-') as tmp:
-        package = pack(Path(tmp))
-        with zipfile.ZipFile(package) as archive:
-            for item in archive.namelist():
-                path = item.split('/', 1)[1]
-                original = subprocess.check_output(['git', '-C', ROOT, 'show', head + ':' + path])
-                if archive.read(item) != original:
-                    raise SystemExit('安装包与发布提交的文件不一致。')
+        manifest = verify()
         index = Path(tmp) / 'Deskmate-update.json'
         index.write_text(json.dumps(release_index(version, head), separators=(',', ':')))
-        asset = package.with_name(ASSET)
-        package.rename(asset)
-        checksum = hashlib.sha256(asset.read_bytes()).hexdigest()
-        notes = (f'[下载 Trio {version} · Mac 源码安装包](https://github.com/{REPO}/releases/download/{tag}/{ASSET})\n\n'
-                 '适用于 Apple 芯片的 Mac，需 macOS 13 或更新版本。解压后双击 **安装 Trio.command**。'
-                 '如果提示安装 Apple 命令行工具，装好后再双击一次。首次安装需联网下载依赖并在本机编译。'
-                 '以后可在研讨窗口左下角点「更新」。\n\n'
+        checksum = manifest['assets'][ASSET]['sha256']
+        notes = (f'[下载 Trio {version} · Mac 应用](https://github.com/{REPO}/releases/download/{tag}/{ASSET})\n\n'
+                 '适用于 Apple 芯片的 Mac，需 macOS 13 或更新版本。解压后将 **Trio.app** 拖到「应用程序」再打开。'
+                 '首次使用无需编译。如需 Gemini，请先准备本机 Antigravity CLI（agy）。\n\n'
+                 '首次使用请选上方普通版。名称含 Local 的包只供原独立讨论库使用。'
+                 '此版本已在本机签名，未经 Apple 公证。\n\n'
                  f'[安装与登录说明](https://github.com/{REPO}/blob/{tag}/安装说明.md)\n\n'
                  f'### 更新内容\n\n{changes.strip()}\n\nSHA-256 `{checksum}`\n')
-        subprocess.run([gh, 'release', 'create', tag, str(asset), str(index), '--repo', REPO,
+        assets = [str(OUTPUT/name) for name in APP_ARCHIVES]
+        subprocess.run([gh, 'release', 'create', tag, *assets, str(index), '--repo', REPO,
                         '--verify-tag', '--latest', '--title', 'Trio ' + title, '--notes-file', '-'],
                        input=notes, text=True, check=True)
         print(f'https://github.com/{REPO}/releases/latest/download/{ASSET}')

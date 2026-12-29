@@ -3,10 +3,10 @@ PYTHON := /usr/bin/python3
 
 .PHONY: help prepare build preview share github-release verify test test-isolated test-python test-web test-native open
 help:
-	@echo "make prepare     首次下载并校验 Antigravity CLI"
+	@echo "make prepare     首次下载并校验内置 Python 运行时"
 	@echo "make build       构建并登记新版本到本机应用目录"
 	@echo "make preview     在当前项目中构建独立应用"
-	@echo "make share       生成可分享的源码安装包，不含应用和个人数据"
+	@echo "make share       编译、签名并生成 Mac 应用下载包和校验清单"
 	@echo "make github-release  为已推送的正式标签发布 GitHub 下载包"
 	@echo "make verify      核对当前版本、签名和构建记录"
 	@echo "make test        运行 Python、网页和原生切换测试"
@@ -14,7 +14,7 @@ help:
 	@echo "make open        打开已登记的本机最新版"
 
 prepare:
-	@test -x .runtime/agy || $(PYTHON) -I tools/get_official.py
+	$(PYTHON) -IB tools/python_runtime.py
 
 build:
 	/bin/zsh src/build.zsh

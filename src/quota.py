@@ -6,7 +6,7 @@ import tempfile
 import threading
 import time
 
-from agents import AGY, client_env
+from agents import agy_executable, client_env
 from store import DEFAULT_DIR, LABELS, PEER, now
 
 
@@ -74,7 +74,7 @@ def read_windows(role,root=DEFAULT_DIR):
             finally:
                 h.close()
         else:
-            result=subprocess.run([str(AGY),'usage','--json'],cwd=cwd,env=client_env(),
+            result=subprocess.run([str(agy_executable()),'usage','--json'],cwd=cwd,env=client_env(),
                                   stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL,check=True,timeout=18)
             data=json.loads(result.stdout)

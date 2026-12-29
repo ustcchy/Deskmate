@@ -6,24 +6,24 @@
 
 ## 安装与更新
 
-支持 Apple 芯片的 Mac，需 macOS 13 或更新版本。下载的是源码安装包。解压后双击 **安装 Trio.command**。首次使用会联网准备依赖并在本机编译。若提示安装 Apple 命令行工具，安装后重新双击。暂未提供 Windows 版。
+适用于 Apple 芯片的 Mac，需要 macOS 13 或更新版本。解压后把 **Trio.app** 拖到「应用程序」再打开。应用已编译并内置 Python，无需安装编译工具。应用使用本机签名，未经 Apple 公证，首次打开可能出现系统提示。暂未提供 Windows 版。
 
-已经装过 4.1 或更新版本的用户可在应用内点「更新」。确认版本后，客户端会从 GitHub 下载并核验源码，在本机编译、签名、重启。升级沿用原讨论库、登录目录和设置。4.2 暂时隐藏聊天入口，原聊天数据与代码保留。GitHub 仓库名和下载链接继续沿用 Deskmate。
+左下角点「更新」查看 GitHub 正式版。4.3 起，确认后直接下载已编译的应用并校验、重启。4.1 和 4.2 的旧更新器仍需在本机编译这次升级。升级沿用当前讨论库和设置。分享给朋友请用上方下载链接，原独立版用户请用「更新」或选择 [Local 包](https://github.com/ustcchy/Deskmate/releases/latest/download/Deskmate-Local-macOS-arm64.zip)。
 
 ## 开始第一场研讨
 
-1. 打开左下角「全局设置」。在各 Agent 页面登录、检查连接、填写默认能力。在「通用」里安排主持人、两位成员和记录员。
+1. 打开左下角「全局设置」。在「模型与连接」一页登录、检查连接、填写各 Agent 的默认能力。在「通用」里安排主持人、两位成员和记录员。
 2. 点击「新建研讨」，首次发言前可选「选择成员与分工」，单独调整这一场。默认是 Codex 主持，Codex 和 Gemini 讨论，GPT-6.2-Sol 记录。
 3. 告诉主持人你的问题、材料和限制。核对计划与「开题材料」，确认后开始。可以随时点名、引用消息，或请主持人调整研讨名称。
-4. 右侧查看统计和按议题折叠的会议纪要。点击序号回到原文。「侧边对话」单独提问，「研讨要求」查看当前安排。结束后可导出 Markdown。
+4. 右侧查看统计和按议题折叠的会议纪要。点击序号回到原文。「侧边对话」单独提问，「议程」查看当前议题与分工。报告生成后，点顶部「完整报告」全窗阅读，点「返回对话」或按 Esc 切回。支持导出 Markdown。
 
 ## 账号与数据
 
-- **Codex** 使用 ChatGPT.app 随附的 CLI 和应用独立的登录目录。**Gemini** 使用 Antigravity CLI 登录。检查连接不会发起模型对话。
+- **Codex** 使用 ChatGPT.app 随附的 CLI 和应用独立的登录目录。**Gemini** 需要本机已安装 [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli)（`agy`）。Trio 不安装该客户端。检查连接不会发起模型对话。
 - **DeepSeek** 提供[开放平台](https://platform.deepseek.com/api_keys)登录入口，通过 API Key 调用。**自定义 API** 支持 OpenAI 兼容的 Chat Completions，可填写名称、基础 URL、模型 ID 和密钥。密钥保存在 macOS 钥匙串。
 - 对应消息会发给所选服务，可能产生费用。只有信任服务时才选择它。API 成员只接收分配给本场角色的对话材料，无本地搜索、命令或跨会话历史工具。
 - 本地数据库保存在 `~/Library/Application Support/Tongzhuo/`。旧独立版沿用 `Tongzhuo-Preview/`，两个库不会自动合并。请勿分享本机数据目录、凭据或草稿。
 
 ## 开发
 
-`make prepare` 准备依赖，`make test-isolated` 使用临时签名包验证逻辑，`make test-web` 和 `make test-native` 覆盖浏览器与原生窗口，`make share` 生成源码安装包。网页测试需要 Playwright 和 Chrome。详见[项目管理](docs/项目管理.md)和[版本记录](CHANGELOG.md)。
+`make prepare` 准备依赖，`make test-isolated` 使用临时签名包验证逻辑，`make test-web` 和 `make test-native` 覆盖浏览器与原生窗口，`make share` 编译并校验两个版本的 Mac 应用。网页测试需要 Playwright 和 Chrome。详见[项目管理](docs/项目管理.md)和[版本记录](CHANGELOG.md)。

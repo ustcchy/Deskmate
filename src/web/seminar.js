@@ -24,7 +24,9 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    const letter=['a','b'].includes(role)?labels[role].includes(' ')?labels[role].slice(-1):labels[role][0]:'';
    return `<span class="m-avatar m-${role}" aria-hidden="true">${esc(letter)||ic(({chair:'people',scribe:'notebook',system:'info',me:'user'})[role])}</span>`;
  };
- const drafts=new Map(),views=new Map();
+ const drafts=new Map(),views=new Map(),reportPositions=new Map();
+ const reader=$('m-reader'),reportScroll=$('m-report-scroll');
+ let beforeReading=null;
  let mode=false,rooms=[],id='',prefs=null,data=null,turns=[],messages=[],version=0,tab='stats';
  let side='chair',quote=null,sideQuote=null,archived=false,files=null,lastSend=null,queues={},match=0;
  let byPost=new Map(),taskMap=new Map(),roomChanged=false;
@@ -56,6 +58,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    el.style.height=el.scrollHeight+'px';
  }
  function select(target){
+   leaveReport(false);
    remember();id=target;data=null;turns=[];messages=[];version=0;files=null;roomChanged=true;
    side='chair';restore();match=0;
    $('m-find').hidden=true;$('m-search').value='';$('m-menu').hidden=true;
@@ -103,7 +106,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
      el.textContent=({checking:'正在检查…',pending:'等待浏览器登录…',network:'连接中断，请检查网络或代理',
        ready:isNative(k)?'登录验证通过':'连接正常，已找到模型',login:isNative(k)?'需要重新登录':'请检查 API Key 与权限',
        key:'请设置 API Key',model:'请核对模型名和 API 地址',balance:'账户余额不足',busy:'请求频繁，请稍后再试',
-       redirect:'已拒绝重定向，请填写最终地址',unavailable:'未找到客户端',unknown:'验证未完成，请检查服务或网络'})[state]||'尚未检查';
+       redirect:'已拒绝重定向，请填写最终地址',unavailable:k==='gemini'?'未找到 agy，请选择本机 CLI':'未找到客户端',unknown:'验证未完成，请检查服务或网络'})[state]||'尚未检查';
      for(const b of qa('button[data-provider="'+k+'"]',modal))b.disabled=['checking','pending'].includes(state);
    }
  }
@@ -137,7 +140,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    return true;
  }
  function reset(){
-   switchMode(false);drafts.clear();views.clear();id='';data=prefs=null;
+   leaveReport(false);reportPositions.clear();switchMode(false);drafts.clear();views.clear();id='';data=prefs=null;
    rooms=[];messages=[];turns=[];quote=sideQuote=null;lastSend=null;input.value=aside.value='';
    byPost.clear();taskMap.clear();$('m-posts').replaceChildren();
    for(const key of ['m-list','m-posts','m-title','m-status','m-approval','m-activity','m-minutes','m-stats','m-plan','m-intro',
@@ -159,12 +162,14 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    $('m-state').dataset.state=state||'planning';
    $('m-state').textContent=r?.archived?'已归档':states[state]||'';
    $('m-more').disabled=!id;
+   $('m-read-report').disabled=!data?.report;
+   $('m-read-report').title=data?.report?'全窗阅读报告':'报告生成后可阅读';
    frame.dataset.live=String(live());
    const p=data?.plan,started=data?.started;
    const topic=started?`<span class="m-topic" title="${esc(p.agenda[p.index-1])}"><b>议题 ${p.index} / ${p.agenda.length}</b>${esc(p.agenda[p.index-1])}</span>`:'';
    const filters=started?`<div class="m-view" role="group" aria-label="发言范围">${['chair','all'].map(k=>action('view',null,k==='chair'?'只看主持人':'全部讨论','',`data-view="${k}" aria-pressed="${k==='all'?showAll():!showAll()}"`)).join('')}</div>`:'';
    const stop=r?.archived?action('archive','archive','恢复','btn subtle'):state==='stopped'?action('resume','play','继续研讨','btn primary'):
-     live()||turns.some(t=>active(t))?action('stop','pause','停止','btn subtle'):state==='finished'?action('report','notebook','完整报告','btn subtle'):'';
+     live()||turns.some(t=>active(t))?action('stop','pause','停止','btn subtle'):'';
    const html=topic+filters+stop;
    $('m-status').hidden=!html;setHTML('m-status',html);
  }
@@ -336,7 +341,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
      const w=members[k],caps=[w.memory?'跨会话记忆开':'',w.search?'联网':'',w.commands?'实验命令':'',historyLabel(w)].filter(Boolean);
      return `<div class="m-member">${avatar(k)}<div><b>${titles[k]}</b> <span>${esc(w.name)} · ${w.effort==='default'?'默认':level(w.effort)}</span>
         <p>${esc(w.specialty)}</p><small>${k==='scribe'?'仅公开群聊':caps.length?caps.join(' · '):'仅本场记忆，无外部工具'}</small>
-        ${p?.assignments?.[k]?'<p class="m-assignment">'+esc(p.assignments[k])+'</p>':''}</div></div>`;
+        ${compact&&p?.assignments?.[k]?'<p class="m-assignment">'+esc(p.assignments[k])+'</p>':''}</div></div>`;
    }).join('');
    const resources=c.experiments?'允许已授权成员执行实验 · '+(c.gpu?'显卡范围为 '+esc(c.gpu):'未授权显卡'):'未授权实验和显卡';
    let limits=[];
@@ -348,19 +353,25 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    }
    if(p?.limits)limits.push(esc(p.limits));
    const decisions=data?.posts.filter(v=>v.decision).map(v=>`<p>${esc(v.decision)}</p>`).join('')||'';
-   return section('研究目标',esc(p?.goal))+section('开题材料',p?.materials?body(p.materials):'')+
-     section('研讨议程',agenda)+section('成员与分工','<div class="m-roster">'+roster+'</div>')+section('资源与停止条件',
-     `<p>${resources}</p><p>${limits.join('<br>')||'由主持人根据研究进展判断收尾时机'}</p>`)+
-     (!compact?section('阶段认识',esc(p?.findings))+section('未决问题',esc(p?.open))+section('调整记录',decisions):'');
+   const limitsText=`<p>${resources}</p><p>${limits.join('<br>')||'由主持人根据研究进展判断收尾时机'}</p>`;
+   if(compact)return section('研究目标',esc(p?.goal))+section('开题材料',p?.materials?body(p.materials):'')+
+     section('研讨议程',agenda)+section('成员与分工','<div class="m-roster">'+roster+'</div>')+section('资源与停止条件',limitsText);
+   const fold=(key,title,content)=>content?`<details class="m-plan-fold" data-key="${id}-${key}"><summary>${title}</summary><div>${content}</div></details>`:'';
+   const phase=data?.state==='finished'?'最后议题':data?.started?'当前议题':'首个议题';
+   const focus=agenda?`<section class="m-focus"><small>${phase}　${p.index} / ${p.agenda.length}</small>
+     <h4>${esc(p.agenda[p.index-1])}</h4>${['a','b'].map(k=>{
+       const task=p.assignments?.[k]||'';
+       return `<div class="m-task"><b>${esc(titles[k])}</b>${task.length>90?`<details data-key="${id}-${k}-${p.index}"><summary>${esc(task.slice(0,70))}…</summary>${esc(task)}</details>`:esc(task)}</div>`
+     }).join('')}</section>`:'<p class="m-muted">告诉主持人你的目标，议程和分工会显示在这里。</p>';
+   return focus+fold('agenda','全部议题',p?.agenda?.length>1?agenda:'')+
+     fold('goal','目标与材料',section('研究目标',esc(p?.goal))+section('开题材料',p?.materials?body(p.materials):''))+
+     fold('findings','阶段结论与待办',section('阶段认识',esc(p?.findings))+section('未决问题',esc(p?.open)))+
+     fold('members','成员与权限','<div class="m-roster">'+roster+'</div>')+
+     fold('limits','时间与资源',limitsText)+fold('changes','调整记录',decisions);
  }
  function renderPlan(){
-   const waiting=!data?.plan?.agenda;
-   const text=waiting?'在主对话里说明研究目标，主持人会在这里列出计划。':
-     live()?'直接 @主持人 调整议题与分工。本场成员固定，变更权限前需要你确认。':
-     data.state==='ready'?'在主对话里确认，或直接告诉主持人需要调整的内容。':'';
-   const controls=live()?action('adjust','edit','联系主持人','btn subtle'):'';
-   const members=!messages.length&&available()?action('members','people','选择成员与分工','btn subtle'):'';
-   setPanel($('m-plan'),`<div class="m-panel-title"><h3>研讨要求</h3>${controls}</div>${text?'<p class="m-muted">'+text+'</p>':''}${members}${planDetails()}`);
+   const controls=live()?action('adjust','edit','联系主持人','btn subtle'):!messages.length&&available()?action('members','people','选择成员','btn subtle'):'';
+   setPanel($('m-plan'),`<div class="m-panel-title"><h3>议程</h3>${controls}</div>${planDetails()}`);
  }
  const folded=new Map();
  function shortNote(note,topic){
@@ -471,6 +482,8 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    if(tab==='plan')renderPlan();
  }
  function render(full){
+   if(!reader.hidden&&data?.report)return;
+   leaveReport(false);
    Object.assign(handles,names(config()));Object.assign(titles,handles);
    list();header();compose();
    if(full)timeline();
@@ -486,12 +499,25 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    if(ref!==undefined)sideQuote=ref;
    remember();tabTo('private');aside.focus();
  }
+ function leaveReport(restoreView=true){
+   if(reader.hidden)return;
+   reportPositions.set(id,reportScroll.scrollTop);
+   reader.hidden=true;frame.classList.remove('reading');
+   qs('.m-report',reader).replaceChildren();$('m-reader-title').textContent='';
+   if(restoreView){
+     render(true);resize();
+     stream.scrollTop=beforeReading.scroll;
+     beforeReading.focus?.focus({preventScroll:true});scroll();
+   }
+   beforeReading=null;
+ }
  function report(){
-   if(!data?.report)return;
-   dialog({title:'完整研讨报告',icon:'notebook',content:`<div class="m-report">${body(data.report)}</div>`,
-      wide:true,cancel:'关闭',ok:'导出 Markdown',run:async()=>{await download('report');return false}});
-   modal.classList.add('m-report-modal');modal.scrollTop=0;
-   const nodes=[],root=qs('.m-report .msg-body',modal);
+   if(!data?.report||!reader.hidden)return;
+   beforeReading={scroll:stream.scrollTop,focus:document.activeElement};
+   reader.hidden=false;frame.classList.add('reading');
+   document.getElementById('m-reader-title').textContent=room()?.title||'完整研讨报告';
+   qs('.m-report',reader).innerHTML=body(data.report);
+   const nodes=[],root=qs('.msg-body',reader);
    const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
    while(walker.nextNode()){
      const node=walker.currentNode;
@@ -504,12 +530,14 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
        if(!valid.has(Number(match[1])))continue;
        const button=document.createElement('button');
        button.className='m-link';button.textContent='#'+match[1];button.title='查看发言原文';
-       button.addEventListener('click',()=>{modal.close();jump(Number(match[1]))});
+       button.addEventListener('click',()=>{leaveReport();jump(Number(match[1]))});
        fragment.append(node.data.slice(end,match.index),button);
        end=match.index+match[0].length;
      }
      if(end){fragment.append(node.data.slice(end));node.replaceWith(fragment)}
    }
+   reportScroll.scrollTop=reportPositions.get(id)||0;
+   reportScroll.focus({preventScroll:true});
  }
  async function download(kind){
    const parts=['# '+(data.plan.goal||'研讨记录'),''];
@@ -617,25 +645,22 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    }).join('');
    function providerPanel(k){
      const custom=k==='custom',native=isNative(k),p=agents[k];
-     const hint={codex:'使用 Trio 专用的 Codex 登录。检查时会请求账户额度，不会发送消息。',
-       gemini:'通过 Antigravity 登录 Google 账号。检查时只验证客户端登录状态。',
-       deepseek:'登录 DeepSeek 开放平台后创建 API Key，再回到这里设置。网页登录不会自动授权调用。检查会查询模型列表。',
-       custom:'支持 OpenAI 兼容的 Chat Completions。填基础地址和模型名，密钥可选。检查会查询 /models，部分服务不提供此接口。'}[k];
-     const control=(op,key,label)=>action(op,key,label,'btn subtle',`data-provider="${k}"`);
-     return `<section data-page="${k}" class="m-agent-page" hidden>
-       <h3>${providers[k]}</h3><p class="m-muted">${hint}</p>
-       ${custom?field('m-api-label','Agent 名称','例如 Qwen',p.label)+field('m-api-url','API 基础地址','https://example.com/v1',p.url)+field('m-api-model','模型名','服务商提供的模型 ID',p.model):''}
-       <div class="m-account">${native?control('login','user','登录 '+providers[k]):custom?'':control('console','user','登录开放平台')}
-       ${native?'':control('api-key','lock','设置 API Key')}${control('check','plug','检查连接')}<span id="m-status-${k}" aria-live="polite"></span></div>
-       ${native?'':'<p class="m-muted">选入研讨后，对应消息会发往该服务，可能产生费用。密钥保存在系统钥匙串中。</p>'}
-       ${field('m-cap-'+k,'默认能力','描述适合分配给这位 Agent 的任务',p.specialty,true)}
-       <p class="m-muted">作为研讨成员时，主持人会参考这段描述安排任务。建群后可单独修改。</p></section>`;
+     const hint={codex:'使用 ChatGPT 自带的 Codex，检查时读取账户额度。',gemini:'使用本机的 Antigravity CLI（agy）。',
+       deepseek:'在开放平台创建密钥，再回到这里设置 API Key。',custom:'使用兼容 OpenAI 的接口，密钥可选。'}[k];
+     const control=(op,key,label)=>action(op,key,label,'btn subtle',`data-provider="${k}" aria-label="${providers[k]} · ${label}"`);
+     return `<section id="m-agent-${k}" class="m-agent-card">
+       <h3>${providers[k]}<span id="m-status-${k}" aria-live="polite"></span></h3><p class="m-muted">${hint}</p>
+       <div class="m-account">${native?control('login','user','登录'):custom?'':control('console','user','登录开放平台')}
+       ${k==='gemini'?control('choose-agy','settings','选择 agy'):''}${native?'':control('api-key','lock','设置 API Key')}${control('check','plug','检查连接')}</div>
+       ${custom?`<div class="m-connection-fields">${field('m-api-label','名称','例如 Qwen',p.label)+field('m-api-model','模型','模型 ID',p.model)+field('m-api-url','基础地址','https://example.com/v1',p.url)}</div>`:''}
+       ${field('m-cap-'+k,'默认能力','适合承担的任务',p.specialty,true)}</section>`;
    }
-   const nav=local?'':`<nav class="m-config-nav" aria-label="全局设置">${Object.entries({general:'通用',...providers}).map(([k,t])=>`<button type="button" data-page-link="${k}" aria-pressed="${k==='general'}">${t}</button>`).join('')}</nav>`;
-   const devices=local?'':Object.keys(providers).map(providerPanel).join('');
+   const nav=local?'':`<nav class="m-config-nav" aria-label="全局设置"><button type="button" data-page-link="general" aria-pressed="true">通用</button><button type="button" data-page-link="agents" aria-pressed="false">模型与连接</button></nav>`;
+   const devices=local?'':`<section data-page="agents" hidden><div class="m-agent-grid">${Object.keys(providers).map(providerPanel).join('')}</div>
+     <p class="m-muted m-privacy">默认能力会用于新研讨。API 检查查询 /models，密钥保存在系统钥匙串。选入研讨后，相关内容会发往该服务，可能产生费用。</p></section>`;
    dialog({title:local?'本场成员与分工':'全局设置',icon:local?'people':'settings',wide:true,cancel:'取消',ok:local?'应用到本场':'保存设置',
      content:`<div class="m-config-shell">${nav}<div class="m-form-scroll">
-       <section data-page="general"><p class="m-muted m-config-tip">${local?'仅在本场生效。首次发言后成员固定。':'先选择新研讨的默认成员。登录、连接和默认能力在各 Agent 页面配置。'}</p>
+       <section data-page="general"><p class="m-muted m-config-tip">${local?'仅在本场生效。首次发言后成员固定。':'选择新研讨的默认成员。登录和默认能力在「模型与连接」中调整。'}</p>
        <div id="m-form">${form}${local?'':`<section class="m-config-group m-resources">
          ${toggle('m-experiments','允许主持人派发实验',cfg.experiments)}
          ${field('m-gpu','显卡与资源范围','留空表示未授权显卡',cfg.gpu)}
@@ -772,7 +797,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    if(action==='archive')archived=value;
    if(action==='delete'){
      for(const key of drafts.keys())if(key===id||key.startsWith(id+'/'))drafts.delete(key);
-     input.value=aside.value='';quote=sideQuote=null;views.delete(id);archived=false;
+     input.value=aside.value='';quote=sideQuote=null;views.delete(id);reportPositions.delete(id);archived=false;
      if(result.cleanupFailed)toast('研讨已删除，部分工作文件或客户端记录未清理。',true);
      select(rooms.find(r=>r.id!==id&&!r.archived)?.id||'');
    }
@@ -784,6 +809,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
  }
  async function act(op,el){
    const ds=el?.dataset||{},mid=Number(ds.mid);
+   if(!reader.hidden&&!['report','conversation','export'].includes(op))leaveReport();
    if(op!=='more')$('m-menu').hidden=true;
    switch(op){
     case 'enter':
@@ -793,7 +819,12 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
       if(ds.rid!==id){select(ds.rid);await call('select',{mode:'seminar'});await sync(true)}
       close();return;
     case 'settings':return editDefaults();
-    case 'account':editDefaults();qs('[data-page-link="'+ds.provider+'"]',modal).click();return;
+    case 'account':editDefaults();qs('[data-page-link=agents]',modal).click();$('m-agent-'+ds.provider).scrollIntoView({block:'nearest'});return;
+    case 'choose-agy':{
+      const result=await api('choose-agy');
+      if(!result.cancelled){await call('check_agent',{provider:'gemini'});await sync()}
+      return;
+    }
     case 'console':return api('agent-console');
     case 'api-key':{
       const result=await api('agent-key',{provider:ds.provider,base:$('m-api-url').value.trim()});
@@ -876,10 +907,12 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
       return go();
     }
     case 'report':return report();
+    case 'conversation':return leaveReport();
     case 'export':return download(ds.kind);
    }
  }
  function keydown(e,mod){
+   if(!reader.hidden&&e.key==='Escape'){e.preventDefault();return leaveReport()}
    if(mod&&['n','k',',','f'].includes(e.key.toLowerCase())){
      e.preventDefault();
      return run('m-'+({n:'new',k:'new',',':'settings',f:e.shiftKey?'filter':'search'})[e.key.toLowerCase()]);

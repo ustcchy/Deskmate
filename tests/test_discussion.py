@@ -72,7 +72,8 @@ class Discussion(unittest.TestCase):
         self.assertEqual(PROFILES['codex']['model'],turn['model'])
         self.assertEqual(PROFILES['codex']['effort'],turn['effort'])
         self.assertEqual(turn['approvalsReviewer'],'auto_review')
-        cmd=agents.gemini_command(jobs[1]['profile'],True,True)
+        with patch('agents.agy_executable',return_value='/mock/agy'):
+            cmd=agents.gemini_command(jobs[1]['profile'],True,True)
         self.assertIn('gemini-4-neon-high',cmd)
         self.assertNotIn('question',' '.join(cmd))
         for data in [turn['input'][0]['text'],agents.gemini_payload(jobs[1])['message']['content']]:

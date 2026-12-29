@@ -1,4 +1,4 @@
-"""User-initiated updates for  Trio . The WebView never chooses a URL, path or command."""
+"""User-initiated updates for Trio. The WebView never chooses a URL, path or command."""
 import hashlib
 import io
 import json
@@ -15,13 +15,14 @@ import tempfile
 import threading
 import zipfile
 
-import official
 import releases
 from releases import ReleaseError, version_key
 
 REPO = 'ustcchy/Deskmate'
 MIB = 1024 * 1024
 NETWORK = '未能连接 GitHub，请检查网络或系统代理后重试。'
+APP_ARCHIVES = ('Deskmate-macOS-arm64.zip','Deskmate-Local-macOS-arm64.zip')
+ASSET_BASE = f'https://github.com/{REPO}/releases/download/v'
 RELEASE_INDEX = f'https://github.com/{REPO}/releases/latest/download/Deskmate-update.json'
 
 
@@ -40,8 +41,9 @@ def download(url, limit, seconds=15):
     cmd = ['/usr/bin/curl', '--disable', '--proto', '=https', '--fail', '--silent',
            '--connect-timeout', '8', '--max-time', str(seconds), '--max-filesize', str(limit),
            '--user-agent', 'Deskmate/' + releases.VERSION, url]
-    # Only GitHub's fixed latest-release asset needs an HTTPS redirect to its CDN.
-    if url == RELEASE_INDEX:
+    # Only fixed GitHub release attachments can redirect to the HTTPS CDN.
+    if url == RELEASE_INDEX or (url.startswith(ASSET_BASE) and
+            re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,2}/Deskmate(?:-Local)?-macOS-arm64\.zip',url[len(ASSET_BASE):])):
         cmd[2:2] = ['--location', '--proto-redir', '=https', '--max-redirs', '4']
     try:
         with subprocess.Popen(cmd, env=environment(), stdin=subprocess.DEVNULL,
@@ -218,44 +220,64 @@ def unpack(data, root, label, sha):
     return src
 
 
-def check_space(folder):
-    if shutil.disk_usage(folder).free < 1536 * MIB:
-        raise ReleaseError('磁盘空间不足。请留出至少 1.5 GiB 可用空间后重试。')
+def check_space(folder, source=False):
+    minimum = 1536 if source else 192
+    if shutil.disk_usage(folder).free < minimum * MIB:
+        raise ReleaseError(f'磁盘空间不足。请留出至少 {minimum} MiB 可用空间后重试。')
 
 
-def build(src, work, label, progress, *, upgrade):
-    """The running copy supplies the build script, CLI verifier and icon during updates."""
-    manifest = src.parent / 'tools/mac.json'
-    builder = releases.HERE / 'build.zsh'
-    args = ['/bin/zsh', '-f', builder]
-    if upgrade:
-        args += ['--upgrade', src]
-        agy = releases.CURRENT / 'Contents/Helpers/agy'
-        if (releases.HERE.parent / 'agy.json').read_bytes() != manifest.read_bytes():
-            agy = work / 'agy'
-    else:
-        agy = src.parent / '.runtime/agy'
-    env = environment()
-    if not agy.is_file():
-        progress('正在下载并验证 Google 客户端…')
-        agy = work / 'agy'
-        try:
-            official.fetch(manifest, agy, env)
-        except Exception as exc:
-            raise ReleaseError('无法下载或验证 Google 客户端，请检查网络、代理和可用空间。') from exc
-    if releases.PREVIEW:
-        args.append('--preview')
-    args.append(releases.bundle(work, label))
-    env.update(TONGZHUO_BUILD_ROOT=str(work), TONGZHUO_MODULE_CACHE=str(work / 'modules'),
-               TONGZHUO_AGY=str(agy))
-    progress('正在本机编译并签名，可能需要几分钟…')
+def fetch_app(label, sha, progress):
+    version_key(label)
+    if not isinstance(sha,str) or not re.fullmatch('[0-9a-f]{40}',sha):
+        raise ReleaseError('GitHub 提交号有误。')
+    name = APP_ARCHIVES[int(releases.PREVIEW)]
+    url = f'https://raw.githubusercontent.com/{REPO}/{sha}/tools/macos-release.json'
     try:
-        subprocess.run(args, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                       check=True, timeout=600)
-    except subprocess.SubprocessError as exc:
-        raise ReleaseError('编译或签名失败。请检查 Xcode 命令行工具和磁盘空间。') from exc
-    progress('正在校验应用并登记版本…')
-    return releases.publish(work, label)
+        manifest = json.loads(download(url, 16384))
+        spec = manifest['assets'][name]
+        size, digest = spec['size'], spec['sha256']
+        if (manifest['version'] != label or type(size) is not int or not 0 < size <= 32 * MIB
+                or not re.fullmatch('[0-9a-f]{64}', digest)):
+            raise ValueError
+    except (KeyError, ValueError, TypeError, RecursionError) as exc:
+        raise ReleaseError('Mac 应用校验清单有误，请稍后重新检查更新。') from exc
+    progress('正在从 GitHub 下载已编译的 Mac 应用…')
+    data = download(ASSET_BASE + label + '/' + name, size, 150)
+    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+        raise ReleaseError('下载包与 GitHub 发布提交中的校验值不符，已保留原版本。')
+    return data
+
+
+def unpack_app(data, work, label):
+    """Extract our file-only archive into an empty directory without trusting ZIP modes."""
+    app = releases.bundle(work, label)
+    app.mkdir(mode=0o700)
+    prefix = 'Trio.app/Contents/'
+    total = 0
+    with zipfile.ZipFile(io.BytesIO(data)) as package:
+        if not 0 < len(package.filelist) <= 2048:
+            raise ReleaseError('应用文件数量异常。')
+        for item in package.infolist():
+            name = item.filename
+            part = name[len(prefix):]
+            total += item.file_size
+            if (total > 100*MIB or not name.startswith(prefix) or '\0' in item.orig_filename
+                    or not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.+-]*(/[a-zA-Z0-9_][a-zA-Z0-9_.+-]*)*',part)
+                    or stat.S_IFMT(item.external_attr >> 16) != stat.S_IFREG):
+                raise ReleaseError('应用包含意外路径、链接或超大文件。')
+            path = app / 'Contents' / part
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with path.open('xb') as fp:
+                fp.write(package.read(item))
+            path.chmod(0o755 if (item.external_attr >> 16) & 0o111 else 0o644)
+    info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+    if (info.get('DeskProductVersion') != label or info.get('CFBundleIdentifier') != releases.IDENTIFIER
+            or not os.access(app / 'Contents/Resources/python/bin/python3.12', os.X_OK)):
+        raise ReleaseError('下载包版本或应用标识不符，或缺少运行环境。')
+    minimum = info.get('LSMinimumSystemVersion')
+    if version_key(minimum) > version_key(platform.mac_ver()[0]):
+        raise ReleaseError(f'此版本需要 macOS {minimum} 或更高版本。')
+    return app
 
 
 def install(label, sha, progress):
@@ -270,30 +292,38 @@ def install(label, sha, progress):
         raise ReleaseError('GitHub 版本在确认后发生变化，请重新检查更新。')
     with tempfile.TemporaryDirectory(dir=releases.DIST, prefix='.update-') as tmp:
         work = Path(tmp)
-        progress('正在下载 GitHub 源码…')
-        data = download(f'https://codeload.github.com/{REPO}/zip/{sha}', 12 * MIB, 90)
-        progress('正在检查提交号、版本和应用资源…')
+        progress('正在核对应用版本和下载清单…')
+        data = fetch_app(label, sha, progress)
+        progress('正在校验并安装应用…')
         try:
-            src = unpack(data, work, label, sha)
+            unpack_app(data, work, label)
+            return releases.publish(work, label)
         except ReleaseError:
             raise
         except Exception as exc:
-            raise ReleaseError('源码包损坏或不完整，已保留当前版本。') from exc
-        progress('正在逐个核对 GitHub 文件摘要…')
-        verify_sources(work, sha)
-        build(src, work, label, progress, upgrade=True)
+            raise ReleaseError('应用包损坏或签名验证失败，已保留当前版本。') from exc
 
 
 def first_install(progress):
-    """Called only by the source checkout's welcome script."""
+    """Optional developer build from a local source checkout. Never used by in-app updates."""
     releases.build_target()
     latest = releases.latest(releases.DIST, missing_ok=True)
     if latest and version_key(latest) >= version_key(releases.VERSION):
         progress('本机已有相同或更高版本，直接打开。')
         return releases.bundle(releases.DIST, latest)
-    check_space(releases.DIST)
+    check_space(releases.DIST, source=True)
     with tempfile.TemporaryDirectory(dir=releases.DIST, prefix='.install-') as tmp:
-        return build(releases.HERE, Path(tmp), releases.VERSION, progress, upgrade=False)
+        work = Path(tmp)
+        env = environment()
+        env.update(TONGZHUO_BUILD_ROOT=tmp, TONGZHUO_MODULE_CACHE=str(work / 'modules'))
+        progress('正在准备 Python 环境并编译签名…')
+        args = ['/bin/zsh', '-f', releases.HERE / 'build.zsh', releases.bundle(work, releases.VERSION)]
+        try:
+            subprocess.run(args, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                           check=True, timeout=600)
+        except subprocess.SubprocessError as exc:
+            raise ReleaseError('编译或签名失败，请检查网络、Xcode 命令行工具和磁盘空间。') from exc
+        return releases.publish(work, releases.VERSION)
 
 
 class Updater:

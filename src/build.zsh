@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Build a self-contained Apple Silicon application, without downloads or client changes.
+# Build an Apple Silicon application with a verified Python runtime and no bundled model CLI.
 set -euo pipefail
 umask 077
 builder="${0:A:h}"
@@ -58,15 +58,7 @@ while IFS= read -r item; do
   [[ "$item" =~ $resource && -f "$src/$item" && ! -L "$src/$item" ]] || exit 1
   /bin/cp "$src/$item" "$res/app/$item"
 done < "$src/bundle.txt"
-/bin/cp "$src/../tools/mac.json" "$res/agy.json"
-agy="${TONGZHUO_AGY:-${src:h}/.runtime/agy}"
-if [[ ! -x "$agy" ]]; then
-  print -u2 '请先运行 /usr/bin/python3 -I tools/get_official.py'
-  exit 1
-fi
-/usr/bin/codesign --verify --strict '-R=anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"' "$agy"
-mkdir -p "$app/Contents/Helpers"
-/bin/cp -c "$agy" "$app/Contents/Helpers/agy"
+/usr/bin/python3 -IB "$src/../tools/python_runtime.py" "$res/python"
 /usr/bin/plutil -lint "$app/Contents/Info.plist"
 /usr/bin/codesign --force --sign - --timestamp=none "$app"
 /usr/bin/codesign --verify --deep --strict "$app"
