@@ -1,5 +1,6 @@
 """OpenAI-compatible seminar agents. The native transport owns credentials and HTTP."""
 import json
+import sys
 from pathlib import Path
 import re
 import subprocess
@@ -8,6 +9,7 @@ from urllib.parse import urlsplit
 
 from store import DeskError
 
+WINDOWS=sys.platform=='win32'
 NATIVE=('codex','gemini')
 API=('deepseek','custom')
 NAMES=dict(codex='Codex',gemini='Gemini',deepseek='DeepSeek',custom='API')
@@ -87,10 +89,13 @@ def request(engine,base,model,prompt=None,stop=None):
     payload=dict(provider=engine,base=DEEPSEEK if engine=='deepseek' else endpoint(base),model=model)
     if prompt is not None:
         payload['prompt']=prompt
-    path=Path(__file__).resolve().parents[2]/'MacOS'/'Tongzhuo'
+    if WINDOWS:
+        command=[sys.executable,'-IBS','-X','utf8',str(Path(__file__).with_name('windows_api.py'))]
+    else:
+        command=[str(Path(__file__).resolve().parents[2]/'MacOS'/'Tongzhuo'),'--agent-request']
     deadline=time.monotonic()+(620 if prompt is not None else 25)
     try:
-        with subprocess.Popen([str(path),'--agent-request'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+        with subprocess.Popen(command,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as proc:
             data=json.dumps(payload,ensure_ascii=False).encode()
             try:
@@ -128,7 +133,9 @@ def generate(store,job,report,stop):
     report('正在等待 API 回复','',dict(events=[start],promptChars=len(prompt)))
     result=request(profile['provider'],job['api_base'],profile['model'],prompt,stop)
     if result.get('state')!='ready' or not result.get('text'):
-        reason={'key':'请在「模型与连接」中设置 API Key。','config':'无法读取本机 config.json，请检查格式与文件权限。',
+        config_error=('无法读取本机密钥，请检查当前 Windows 账户与目录权限。' if WINDOWS
+                      else '无法读取本机 config.json，请检查格式与文件权限。')
+        reason={'key':'请在「模型与连接」中设置 API Key。','config':config_error,
                 'login':'密钥未通过验证，请检查 API Key 和访问权限。',
                 'balance':'API 余额不足。','busy':'API 请求过于频繁。','model':'请检查 API 地址和模型名。',
                 'partial':'API 回复不完整，请缩短上下文后再试。','redirect':'已拒绝 API 重定向，请核对地址。'}

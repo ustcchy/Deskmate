@@ -1,4 +1,4 @@
-"""Private line-oriented IPC for the Mac window."""
+"""Private line-oriented IPC for the native window."""
 import json
 import os
 import subprocess
@@ -58,6 +58,16 @@ def dispatch(st,p,runner=None,models=None):
     if not isinstance(p,dict):
         raise DeskError('请求格式有误。')
     act=p.get('action')
+    if os.name=='nt' and act=='windows-key':
+        from windows_api import key_action
+        return key_action(p)
+    if os.name=='nt' and act=='windows-picker':
+        from windows_runtime import picker_hint
+        return dict(path=picker_hint(p.get('provider')))
+    if os.name=='nt' and act=='windows-select':
+        from windows_runtime import select
+        select(p.get('provider'),p.get('path'),p.get('digest',''))
+        return dict(ok=True)
     if act=='select_agy':
         select_agy(p.get('path'))
         return dict(ok=True)
@@ -269,7 +279,7 @@ def run(st,offline=False):
         releases.relaunch(parent,update)
 
 def serve(st,runner,models,offline=False):
-    updates=updater.Updater(offline)
+    updates=None if os.name=='nt' else updater.Updater(offline)
     update=None
     while True:
         raw=sys.stdin.buffer.readline(524289)
@@ -284,6 +294,8 @@ def serve(st,runner,models,offline=False):
             if update:
                 raise DeskError('正在切换到新版本。')
             action=request.get('action') if isinstance(request,dict) else None
+            if updates is None and action in ('update_check','update_status','update_install','update'):
+                raise DeskError('Windows 版请从发布页下载新版压缩包。')
             if action=='update_check':
                 ensure_no_drafts(request)
                 result=updates.start()
@@ -299,7 +311,7 @@ def serve(st,runner,models,offline=False):
                 result={'updating':bool(update),'version':update or releases.VERSION}
             else:
                 result=dispatch(st,request,runner,models)
-                if offline and action=='sync':
+                if offline and action=='sync' and os.name!='nt':
                     result['seminarOnly']=False  # Exercise the preserved chat interface in native regression tests.
         except (DeskError,releases.ReleaseError) as e:
             result={'error':str(e)}

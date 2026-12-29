@@ -1,14 +1,18 @@
-# Trio
+# Trio 5.0
 
 一位主持人，两位研究搭档。先商量议程，再独立调研、交叉核验，最后交给你一份能回到原文的报告。记录员只整理公开发言。
 
-**[下载 Trio · Mac 安装包（DMG）](https://github.com/ustcchy/Trio/releases/latest/download/Trio-macOS-arm64.dmg)**　[发行说明与校验值](https://github.com/ustcchy/Trio/releases/latest)　[安装与登录](安装说明.md)　[研讨指南](docs/主持人研讨.md)
+**[下载 Windows x64 版（ZIP）](https://github.com/ustcchy/Trio/releases/latest/download/Trio-Windows-x64.zip)**　[Windows 安装与登录](docs/Windows.md)　[发行说明与校验值](https://github.com/ustcchy/Trio/releases/latest)
 
-双击 DMG，把 **Trio** 拖进「应用程序」，推出磁盘映像，再从「应用程序」打开。原独立版用户请选 [Trio Local](https://github.com/ustcchy/Trio/releases/latest/download/Trio-Local-macOS-arm64.dmg)，沿用原来的讨论库。
+适用于 **Windows 10 / 11 x64**。完整解压后双击 `Trio 5.0\Trio.exe`，无需另装 Python。需要 .NET Framework 4.8 和 WebView2 Evergreen。首版由 Mac 交叉编译，尚未在 Windows 实机上验证，未做发布者签名。可按[说明](docs/Windows.md#数据与更新)运行离线自检。
 
-适用于 **Apple 芯片的 Mac，macOS 13 或更高版本**。暂不支持 Intel Mac 和 Windows。应用已编译并内置 Python。只有 Codex 也能开会。已装好？直接试试[两个测试样例](#测试样例)。
+**[下载 Mac 版（DMG）](https://github.com/ustcchy/Trio/releases/latest/download/Trio-macOS-arm64.dmg)**　[Mac 安装与登录](安装说明.md)　[研讨指南](docs/主持人研讨.md)
 
-## 让 Codex 帮你装好
+适用于 **Apple 芯片的 Mac，macOS 13 或更高版本**。双击 DMG，把 **Trio** 拖到「应用程序」，推出磁盘映像后打开。原独立版用户请选 [Trio Local](https://github.com/ustcchy/Trio/releases/latest/download/Trio-Local-macOS-arm64.dmg)，沿用原来的讨论库。
+
+两端共用研讨流程和[两个测试样例](#测试样例)。只有 Codex 也能开会。以下安装和更新步骤适用于 Mac，Windows 请看[专用指南](docs/Windows.md)。
+
+## 让 Codex 帮你装好 Mac 版
 
 把下面这段复制给**这台 Mac 上的 Codex**。想用特定服务，可以在末尾补一句，例如「我只用 Codex」或「第二位讨论者用 DeepSeek」。
 
@@ -151,7 +155,7 @@ app="/Volumes/Trio/Trio.app"
 | API 提示模型不存在或密钥无效 | 核对模型 ID、基础地址、账户权限和余额。改变地址后检查该地址是否已保存密钥。 |
 | 保存后这一场仍是旧成员 | 设置影响新研讨。新建一场，或在首次发言前调整「选择成员与分工」。 |
 
-## 更新与数据
+## Mac 更新与数据
 
 - **从 4.4.2 或更早版本升级**　仓库已更名，原更新器可能无法查到新版本。请先保存草稿、等任务结束并按 ⌘Q 退出旧版，再用对应的 DMG 手动安装一次。
 - **普通版与独立版**　普通版安装 [Trio.app](https://github.com/ustcchy/Trio/releases/latest/download/Trio-macOS-arm64.dmg)。原独立版（包括旧的「同桌试用」）请安装 [Trio Local.app](https://github.com/ustcchy/Trio/releases/latest/download/Trio-Local-macOS-arm64.dmg)。它们分别使用 `~/Library/Application Support/Tongzhuo/` 和同级的 `Tongzhuo-Preview/`，讨论库不会自动合并。
@@ -159,5 +163,7 @@ app="/Volumes/Trio/Trio.app"
 - 两个版本共用 `~/Library/Application Support/Trio/config.json`，API 密钥在本机**明文保存**。请勿上传或分享密钥文件、讨论库和登录目录。4.3.2 及更早版本的钥匙串条目不会自动迁移，升级后需要在应用里重新保存一次。
 
 ## 开发
+
+Windows 版运行 `make windows` 生成 x64 ZIP 和 SHA-256。构建机需要 Python 与 .NET 8 运行时。可用 `make test-windows-web` 在模拟的 WebView2 消息通道上验证研讨。Windows 实机自检使用 `Trio.exe --self-test`。
 
 `make prepare` 准备依赖，`make test-isolated` 使用临时签名包验证逻辑，`make test-web` 和 `make test-native` 覆盖浏览器与原生窗口，`make share` 编译并校验两个版本的 Mac 应用。网页测试需要 Playwright 和 Chrome。详见[项目管理](docs/项目管理.md)和[版本记录](CHANGELOG.md)。

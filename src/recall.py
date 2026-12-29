@@ -34,6 +34,13 @@ def _lines(path):
     if not _allowed(path):
         raise DeskError('请使用记忆目录中的文档路径。')
     parts=path.split('/')
+    if os.name=='nt':
+        from windows_runtime import read_document
+        with read_document(APP_HOME,parts) as file:
+            for raw in file:
+                line=raw.decode('utf-8')
+                yield '［已略去疑似凭据］\n' if flagged(line) else line
+        return
     flags=os.O_RDONLY|os.O_NOFOLLOW
     root=os.open(APP_HOME,flags|os.O_DIRECTORY)
     try:
@@ -57,10 +64,15 @@ def _matches(query):
     for base in MEMORY_STORES:
         if APP_HOME.is_symlink() or (APP_HOME/base).is_symlink():
             continue
-        for folder,dirs,files in os.walk(APP_HOME/base,followlinks=False):
+        walk=os.walk
+        if os.name=='nt':
+            from windows_runtime import walk
+            if not (APP_HOME/base).is_dir():
+                continue
+        for folder,dirs,files in walk(APP_HOME/base):
             dirs.sort()
             for name in sorted(files):
-                path=str((Path(folder)/name).relative_to(APP_HOME))
+                path=(Path(folder)/name).relative_to(APP_HOME).as_posix()
                 if not _allowed(path):
                     continue
                 if not key:

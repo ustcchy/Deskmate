@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 
-from agents import (CODEX, agy_executable, Stream, speaker_key, client_env, codex_turn, client_error, Disconnected, SignInRequired, gemini_command,
+from agents import (codex_executable, agy_executable, Stream, speaker_key, client_env, codex_turn, client_error, Disconnected, SignInRequired, gemini_command,
                     gemini_payload, mention_text, split_answer, system_proxy, terminate, token_usage)
 from store import DEFAULT_DIR, SESSION_ID, DeskError, private_dir, now, provider
 from releases import VERSION, PREVIEW
@@ -19,6 +19,9 @@ import codex_history
 import gemini_recall
 import seminar_history
 import api_agents
+
+PROCESS_OPTIONS = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
+SESSION_OPTIONS = PROCESS_OPTIONS or {'start_new_session': True}
 
 TIMEOUT=30*60  # Maximum silence during generation. RPC acknowledgements use fixed deadlines.
 
@@ -85,6 +88,9 @@ def workspace(root,folder,create=False):
         raise DeskError('工作目录标识无效。')
     parent=root/'Workspaces'
     path=parent/folder
+    if os.name == 'nt':
+        from windows_runtime import check_path
+        check_path(path)
     if parent.is_symlink() or path.is_symlink():
         raise DeskError('工作目录不能使用符号链接。')
     if create:
@@ -97,7 +103,12 @@ def storage_size(root,folders):
     total=0
     for folder in folders:
         path=workspace(root,folder)
-        for base,_,files in os.walk(path):
+        walk=os.walk
+        if os.name == 'nt':
+            from windows_runtime import walk
+        if not path.is_dir():
+            continue
+        for base,_,files in walk(path):
             for name in files:
                 try:
                     p=Path(base)/name
@@ -123,11 +134,11 @@ def remove_saved(root,folders,sessions):
             failed+=1
             continue
         try:
-            command=[str(CODEX),'delete','--force',sid] if role=='codex' else [
+            command=[str(codex_executable()),'delete','--force',sid] if role=='codex' else [
                 str(agy_executable()),'conversations','clean','--yes',sid]
             subprocess.run(command,cwd=root,env=codex_env(root) if role=='codex' else client_env(),
                            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
-                           check=True,timeout=10)
+                           check=True,timeout=10,**PROCESS_OPTIONS)
         except (DeskError,OSError,subprocess.SubprocessError):
             failed+=1
     return failed
@@ -163,7 +174,15 @@ class Pipe:
         self.closed=False
         self.events=queue.Queue()
         self.proc=subprocess.Popen(command,cwd=self.work,env=env or client_env(),stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
+            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,**SESSION_OPTIONS)
+        if os.name == 'nt':
+            from windows_runtime import attach_job
+            try:
+                attach_job(self.proc)
+            except OSError:
+                self.proc.kill()
+                self.proc.wait()
+                raise DeskError('无法创建独立的客户端进程组。')
         self.reader=threading.Thread(target=self._read,daemon=True)
         self.reader.start()
 
@@ -222,7 +241,11 @@ class CodexHost(Pipe):
         self.pending={}
         self.seq=0
         self.active=None
-        command=[str(CODEX),'app-server','--listen','stdio://','--enable','respect_system_proxy',
+        try:
+            cli=codex_executable()
+        except FileNotFoundError as exc:
+            raise DeskError(str(exc)) from exc
+        command=[str(cli),'app-server','--listen','stdio://','--enable','respect_system_proxy',
                  '-c','project_doc_max_bytes=0','-c','web_search='+('"live"' if search else '"disabled"')]
         for k in ('apps','plugins','hooks','memories','multi_agent_v2','browser_use','computer_use',
                   'multi_agent','image_generation','in_app_browser','in_app_local_automation'):
@@ -740,7 +763,7 @@ class Clients:
             with tempfile.TemporaryDirectory(prefix='desk-status-') as folder:
                 p=subprocess.run([str(agy_executable()),'login','--status'],cwd=folder,env=client_env(),
                                  stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
-                                 timeout=18,text=True,errors='replace')
+                                 timeout=18,text=True,errors='replace',**PROCESS_OPTIONS)
             if p.returncode and isinstance(client_error(p.stdout,'gemini'),Disconnected):
                 state='network'
             elif re.search(r'not (?:logged|signed) in|please (?:log|sign) in|unauthenticated|invalid_grant',p.stdout,re.I):
@@ -761,13 +784,17 @@ class Clients:
                 self.login_proc=None
             opts=dict(cwd=self.store.root,env=codex_env(self.store.root),stdin=subprocess.DEVNULL,
                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-            if not CODEX.is_file():
+            try:
+                cli=codex_executable()
+            except FileNotFoundError:
+                return 'missing'
+            if not cli.is_file():
                 return 'missing'
             if start:
-                self.login_proc=subprocess.Popen([str(CODEX),'login'],start_new_session=True,**opts)
+                self.login_proc=subprocess.Popen([str(cli),'login'],**SESSION_OPTIONS,**opts)
                 return 'pending'
             try:
-                result=subprocess.run([str(CODEX),'login','status'],timeout=4,**opts)
+                result=subprocess.run([str(cli),'login','status'],timeout=4,**PROCESS_OPTIONS,**opts)
                 return 'ready' if result.returncode==0 else 'needed'
             except (OSError,subprocess.TimeoutExpired):
                 return 'needed'
@@ -798,7 +825,7 @@ class Clients:
                     else:
                         proc=subprocess.Popen([str(agy_executable()),'login'],env=client_env(),cwd=self.store.root,
                             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
-                            start_new_session=True)
+                            **SESSION_OPTIONS)
                     if not proc or proc.wait(timeout=240):
                         state='login' if proc else 'unavailable'
                         return

@@ -45,9 +45,14 @@ def _snippet(text,topics,limit):
 
 def _item(fd,name,topics):
     """Select only readable text and the user-facing fields of knowledge metadata."""
-    with os.fdopen(os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd),'rb') as f:
+    if os.name=='nt':
+        from windows_runtime import read_document
+        file=read_document(fd,[name])
+    else:
+        file=os.fdopen(os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd),'rb')
+    with file as f:
         info=os.fstat(f.fileno())
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid()
+        if (not stat.S_ISREG(info.st_mode) or (os.name!='nt' and info.st_uid!=os.getuid())
                 or info.st_nlink!=1 or info.st_size>_MAX_BYTES):
             return
         raw=f.read(_MAX_BYTES+1)
@@ -68,6 +73,8 @@ def _item(fd,name,topics):
 
 def _knowledge(topics):
     """Read summaries and relevant knowledge artifacts only, never workspace files."""
+    if os.name=='nt':
+        return _scan(APP_HOME/'knowledge',topics)
     flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
     with ExitStack() as stack:
         parent=os.open(APP_HOME.parent,flags)
@@ -85,7 +92,12 @@ def _knowledge(topics):
 def _scan(root,topics):
     choices=[]
     deadline=time.monotonic()+0.5
-    for folder,dirs,names,fd in os.fwalk('.',dir_fd=root,follow_symlinks=False):
+    if os.name=='nt':
+        from windows_runtime import walk
+        entries=((folder.relative_to(root),dirs,names,folder) for folder,dirs,names in walk(root))
+    else:
+        entries=os.fwalk('.',dir_fd=root,follow_symlinks=False)
+    for folder,dirs,names,fd in entries:
         if time.monotonic()>deadline:
             break
         depth=len(Path(folder).parts)

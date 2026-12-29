@@ -137,9 +137,42 @@ function setConnection(yes){
  $('local-light').className='light'+(yes?'':' off');
  $('local-text').textContent=yes?'记录保存在本机':'连接中断';
 }
-const native=window.webkit?.messageHandlers?.desk;
+// Both desktop shells exchange plain objects. Windows replies can arrive
+// out of order while a native picker is open. Never put payloads in a URL.
+function webViewBridge(port){
+ let serial=0;
+ const pending=new Map();
+ port.addEventListener('message',({data})=>{
+   const entry=pending.get(data?.id);
+   if(!entry)return;
+   pending.delete(data.id);
+   clearTimeout(entry.timer);
+   entry.resolve(data.result);
+ });
+ return {postMessage(request){
+   return new Promise((resolve,reject)=>{
+     const id=++serial;
+     const dialog=['agent-key','choose-agy','choose-codex','export'].includes(request.action);
+     const timer=setTimeout(()=>{pending.delete(id);reject(Error('timeout'))},dialog?900000:90000);
+     pending.set(id,{resolve,timer});
+     try{port.postMessage({id,request})}
+     catch(error){pending.delete(id);clearTimeout(timer);reject(error)}
+   });
+ }};
+}
+const windows=!!window.chrome?.webview;
+const native=windows?webViewBridge(window.chrome.webview):window.webkit?.messageHandlers?.desk;
+if(windows){
+ document.documentElement.dataset.platform='windows';
+ const shortcut=text=>text.replace(/⇧\s*⌘\s*/g,'Ctrl+Shift+').replace(/⌘\s*/g,'Ctrl+');
+ for(const node of qa('[title*="⌘"]')){
+   node.title=shortcut(node.title);
+   node.setAttribute('aria-label',node.title);
+ }
+ for(const node of qa('kbd,.nav-link .push'))node.textContent=shortcut(node.textContent);
+}
 async function api(action,body={}){
- if(!native)throw Error('请在 Mac 上打开 Trio 应用。');
+ if(!native)throw Error('请在 Trio 桌面应用中打开。');
  let res;
  try{res=await native.postMessage(JSON.parse(JSON.stringify({action,...body})))}
  catch(e){setConnection(false);throw Error('本机窗口连接中断。请重新打开 Trio。')}
@@ -333,7 +366,7 @@ async function init(){
  $('recipient-control').innerHTML=recipientPicker('default-recipient');
  listen('default-recipient','change',e=>run('set-recipient',e.target));
  if(!native)return startDemo();
- qs('.new kbd').textContent='⌘ N';
+ qs('.new kbd').textContent=windows?'Ctrl+N':'⌘ N';
  try{
    key='native';locked=false;
    await sync(true);$('shell').hidden=seminar.active;$('locked').hidden=true;watch();
@@ -1939,6 +1972,9 @@ async function checkUpdate(phase){
 }
 function updateApp(){
  if(!key||modal.open)return;
+ if(windows)return dialog({title:'更新 Windows 版',icon:'update',ok:'打开发行页',cancel:'取消',
+   content:'<p>从 GitHub 发行页下载新版 Windows x64 ZIP 并核对校验值。等任务完成、保存草稿后退出 Trio，将新版解压到新文件夹，打开其中的 Trio.exe。</p><p class="muted">讨论、设置和登录会沿用当前账户的本地数据。</p>',
+   run:async()=>{await api('open-releases')}});
  // Closing the check dialog discards its result, even when the network responds later.
  void checkUpdate(updateProgress('检查更新',false));
 }
@@ -1953,7 +1989,7 @@ async function exec(action,el){
  if(seminar.active&&action==='guide')return dialog({title:'用 Trio 开始研讨',icon:'notebook',
    content:'<p>在「设置 → 模型与连接」登录 Agent，设置默认能力。新建研讨后，点「选择成员与分工」可以为这一场单独调整。</p><p>告诉主持人要研究的问题，确认计划后开会。开会后可请主持人改名，用 @ 点名，点纪要里的序号回到原文。</p>'});
  if(seminar.active&&action==='privacy')return dialog({title:'隐私与存储',icon:'lock',
-   content:'<p>研讨记录保存在本机。筹备消息交给主持人，开会后共享公开材料。侧边对话只交给对应成员，不进入纪要。</p><p>启用记忆与历史后，查阅结果会发给对应服务。API 成员无法读取本机历史。请确认服务可信，密钥以明文保存在本机 ~/Library/Application Support/Trio/config.json，请勿分享该文件。</p>'});
+   content:`<p>研讨记录保存在本机。筹备消息交给主持人，开会后共享公开材料。侧边对话只交给对应成员，不进入纪要。</p><p>启用记忆与历史后，查阅结果会发给对应服务。API 成员无法读取本机历史。请确认服务可信，${windows?'密钥由 Windows 当前账户加密，讨论库和设置在 %LOCALAPPDATA%\\Trio，请勿分享此目录。':'密钥以明文保存在本机 ~/Library/Application Support/Trio/config.json，请勿分享该文件。'}</p>`});
  if(seminar.active&&['new','preferences','search','find-all'].includes(action))
    return seminar.act(({new:'new',preferences:'settings',search:'search','find-all':'filter'})[action],el);
  const who=el?.dataset.who,id=Number(el?.dataset.id),rid=el?.dataset.room||selected;
@@ -2163,7 +2199,7 @@ window.addEventListener('focus',()=>{if(native&&!busy&&!locked&&!firstLoad)sync(
 window.addEventListener('resize',()=>{if(!locked){sizePanels();composerSize();updateScroll()}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&key)renderRooms();if(!document.hidden&&key&&!locked&&!busy)sync().catch(()=>{if(!locked)renderBar()});watch()});
 window.addEventListener('pageshow',e=>{if(e.persisted&&key&&!locked)sync(true).catch(()=>lockView())});
-const seminar=window.DeskSeminar({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast,dialog,modal,field,bindHistory,readHistory,
+const seminar=window.DeskSeminar({windows,$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast,dialog,modal,field,bindHistory,readHistory,
  setHTML,setPanel,writeClipboard,level,quotaPanel,sumUsage,storageLabel,number,duration,progressLog,liveUsage,models:()=>catalog,active});
 const workshop=window.DeskWorkshop({$,qs,qa,btn,ic,esc,room,rows,withModels,isDemo,name,roles,avatar,handle,
  api,sync,toast,dialog,modal,dialogError,writeClipboard,fmt,day,closeDrawers,bottom,composerSize,saveDraft,

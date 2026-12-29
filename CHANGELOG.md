@@ -1,5 +1,14 @@
 # Trio 版本记录
 
+## 5.0 · Windows x64 版
+
+- Windows 10 / 11 x64 可完整解压 ZIP，直接打开 Trio.exe。应用内置 Python，使用 WebView2 显示研讨界面。
+- 两个平台共用主持、独立调研、交叉核验、纪要、私聊和 Markdown 报告流程。Windows 支持 Ctrl 快捷键、原生文件选择与导出。
+- Windows 可选择本机 Codex 和 Antigravity CLI，DeepSeek 与兼容 API 的密钥按服务地址用当前 Windows 账户加密保存。
+- Windows 版通过发行页手动更新，沿用本机用户目录。Mac 原有的用户目录和更新方式保持不变。
+
+本次 Windows 包由 Mac 交叉编译。包内界面和后端已通过模拟测试，尚未在 Windows 实机验证启动、密钥保护和客户端登录。可在解压目录运行 `Trio.exe --self-test` 离线自检。
+
 ## 4.4.3 · Trio 磁盘映像安装
 
 - 首次安装可下载 DMG，打开后将 Trio 拖到「应用程序」。原独立版请用 Trio Local，保留原讨论库、设置和登录。

@@ -5,9 +5,16 @@ const assert=require('node:assert/strict');
 const path=require('node:path');
 const fs=require('node:fs');
 const cwd=path.resolve(__dirname,'..');
-const appVersion=spawnSync('/usr/bin/plutil',['-extract','CFBundleShortVersionString','raw',path.join(cwd,'src/Info.plist')],{encoding:'utf8'}).stdout.trim();
-const productVersion=spawnSync('/usr/bin/plutil',['-extract','DeskProductVersion','raw',path.join(cwd,'src/Info.plist')],{encoding:'utf8'}).stdout.trim();
-const out=path.join(cwd,'.build',appVersion,'shots');
+const windows=process.argv.includes('windows');
+const appRoot=windows&&process.env.TRIO_TEST_WINDOWS_APP?path.resolve(process.env.TRIO_TEST_WINDOWS_APP):path.join(cwd,'src');
+const nativeActions=[];
+const python=process.env.TRIO_TEST_PYTHON||(process.platform==='win32'?'python.exe':'/usr/bin/python3');
+const metadata=spawnSync(python,['-IB','-c','import plistlib,sys,json; print(json.dumps(plistlib.load(open(sys.argv[1],"rb"))))',
+  path.join(appRoot,'Info.plist')],{encoding:'utf8'});
+if(metadata.status!==0)throw metadata.error||Error(metadata.stderr);
+const {CFBundleShortVersionString:appVersion,DeskProductVersion:productVersion}=JSON.parse(metadata.stdout);
+const browserPath=process.env.TRIO_TEST_BROWSER||(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':undefined);
+const out=path.join(cwd,'.build',appVersion,windows?'windows-shots':'shots');
 fs.mkdirSync(out,{recursive:true});
 const file=(name)=>path.join(out,name+'.png');
 const desk=path.join(cwd,'src/desk.py');
@@ -15,13 +22,21 @@ let browser,root,loc,geminiCheck=null,updateReplies=[];const pageErrors=[],exter
 let bridge,responseQueue=[],exportsSeen=[],copiesSeen=[],updatesSeen=[],refsSeen=[];
 async function fixtureReady(){
   root=fs.mkdtempSync(path.join(cwd,'.build/web-'));
-  loc=require('node:url').pathToFileURL(path.join(cwd,'src/web/index.html')).href;
-  bridge=spawn('/usr/bin/python3',['-I',path.join(__dirname,'fixture.py'),root],{stdio:['pipe','pipe','inherit']});
+  loc=require('node:url').pathToFileURL(path.join(appRoot,'web/index.html')).href;
+  bridge=spawn(python,['-I',path.join(__dirname,'fixture.py'),root,appRoot],{stdio:['pipe','pipe','inherit']});
   readline.createInterface({input:bridge.stdout}).on('line',(line)=>responseQueue.shift()(JSON.parse(line)));
 }
 const savedAPIKeys=new Set();
 let nextKeyAction='saved';
 async function native(data){
+  if(windows){
+    nativeActions.push(data.action);
+    assert(!['windows-key','windows-select'].includes(data.action));
+    if(['choose-codex','choose-agy','open-releases'].includes(data.action)){
+      assert.deepEqual(Object.keys(data),['action']);
+      return {cancelled:true};
+    }
+  }
   if(['agent-key-status','agent-key'].includes(data.action)){
     assert.deepEqual(Object.keys(data).sort(),['action','base','provider']);
     const id=data.provider==='deepseek'?'deepseek':data.base;
@@ -63,7 +78,7 @@ async function native(data){
 }
 function tool(role,args){
   const req=JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:1,params:{name:'public_chat',arguments:args}});
-  const raw=spawnSync('/usr/bin/python3',['-I',desk,'--home',root,'mcp',role,'--no-open'],{input:req+'\n',encoding:'utf8'});
+  const raw=spawnSync(python,['-I',desk,'--home',root,'mcp',role,'--no-open'],{input:req+'\n',encoding:'utf8'});
   const res=JSON.parse(raw.stdout).result;const msg=JSON.parse(res.content[0].text);
   if(res.isError)throw Error(msg.error);
   return msg;
@@ -72,10 +87,23 @@ const act=(action)=>'[data-action="'+action+'"]';
 const wait=ms=>new Promise(res=>setTimeout(res,ms));
 async function main(){
  await fixtureReady();
- browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-background-networking','--disable-sync','--disable-default-apps','--no-first-run','--no-proxy-server','--disable-features=Translate']});
+ browser=await chromium.launch({...(browserPath?{executablePath:browserPath}:process.platform==='win32'?{channel:'msedge'}:{}),headless:true,args:['--disable-background-networking','--disable-sync','--disable-default-apps','--no-first-run','--no-proxy-server','--disable-features=Translate']});
  const context=await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN',colorScheme:'light',serviceWorkers:'block'});
  await context.exposeFunction('NativeRequest',native);
- await context.addInitScript(()=>{Object.defineProperty(window,'webkit',{value:{messageHandlers:{desk:{postMessage:x=>window.NativeRequest(x)}}}})});
+ if(windows)await context.addInitScript(()=>{
+   let onMessage;
+   Object.defineProperty(window.chrome,'webview',{value:{
+     addEventListener(type,handler){if(type==='message')onMessage=handler},
+     async postMessage({id,request}){
+       if(!Number.isSafeInteger(id)||!onMessage)throw Error('Bad request ID');
+       const result=await window.NativeRequest(request);
+       onMessage({data:{id:-1,result:{error:'stale'}}});
+       if(request.action==='agent-key-status')await new Promise(resolve=>setTimeout(resolve,25));
+       onMessage({data:{id,result}});
+     }
+   }});
+ });
+ else await context.addInitScript(()=>{Object.defineProperty(window,'webkit',{value:{messageHandlers:{desk:{postMessage:x=>window.NativeRequest(x)}}}})});
  await context.route('**/*',r=>{
   const u=new URL(r.request().url());
   if(u.protocol!=='file:'){external.push(u.host);return r.abort()}
@@ -349,6 +377,19 @@ async function main(){
         box('#m-compose').top-box('.m-welcome').bottom<80;
     });
     assert(await welcomeFits(),'prompt and input form one group');
+    if(windows){
+      assert(nativeActions.includes('app-ready'));
+      assert.equal(await $('html').getAttribute('data-platform'),'windows');
+      assert.equal(await $('#m-new kbd').innerText(),'Ctrl+N');
+      assert.match(await $('[data-action=m-filter]').getAttribute('title'),/Ctrl\+Shift\+F/);
+      assert(!/⌘|\.app|这台 Mac/.test(await $('#meeting').innerText()));
+      await click('#m-update');
+      assert.match(await $('#modal').innerText(),/Windows x64 ZIP/);
+      await click('#modal [data-action=confirm]');
+      await $('#modal').waitFor({state:'hidden'});
+      assert(nativeActions.includes('open-releases'));
+      assert.equal(updatesSeen.length,0);
+    }
     await snap('trio');
     await resize(375,515);assert(await welcomeFits());await snap('trio-compact');
     await page.keyboard.press('Control+Shift+f');
@@ -364,6 +405,13 @@ async function main(){
     await page.mouse.move(1,1);
     await snap('trio-conversation');
     await click('#m-read-report');
+    if(windows){
+      await page.keyboard.press('Control+f');await $('#m-search').waitFor();
+      await page.keyboard.press('Escape');await $('#m-find').waitFor({state:'hidden'});
+      await click('#m-reader [data-action=m-export]');
+      await wait(80);
+      assert(exportsSeen.at(-1).includes('#'));
+    }
     await snap('trio-reader');
     await click('#m-theme');await wait(160);await snap('trio-reader-dark');
     await click('#m-theme');await click('#m-reader [data-action=m-conversation]');
@@ -377,6 +425,12 @@ async function main(){
     const general=await $('[data-page-link=general]').boundingBox(), agents=await $('[data-page-link=agents]').boundingBox();
     assert(agents.y>=general.y+general.height&&Math.abs(agents.x-general.x)<1);
     await click('[data-page-link=agents]');
+    if(windows){
+      assert.match(await $('[data-page=agents] .m-privacy').innerText(),/Windows.*加密/);
+      assert.doesNotMatch(await $('#modal').innerText(),/config\.json|ChatGPT 自带/);
+      await click('[data-action=m-choose-codex]');await click('[data-action=m-choose-agy]');
+      assert(nativeActions.includes('choose-codex')&&nativeActions.includes('choose-agy'));
+    }
     assert.equal(await page.locator('.m-agent-card:visible').count(),4);
     const cards=await page.locator('.m-agent-card').evaluateAll(items=>items.map(el=>el.getBoundingClientRect().toJSON()));
     assert(cards[0].left>agents.x+agents.width&&cards.every((c,i)=>c.top===cards[0].top&&(!i||c.left>cards[i-1].right)));
@@ -488,7 +542,7 @@ async function main(){
   await $('#query').fill('**[.()');assert.equal(await page.locator('mark').count(),0);await page.keyboard.press('Escape');
   if(process.argv.includes('focus')){
     const other=tool('codex',{action:'new',title:'切换目标',message:'测试指定讨论'});
-    const focus=spawnSync('/usr/bin/python3',['-I','-B','-c','import sys;sys.path.insert(0,sys.argv[1]);from store import Store;Store(sys.argv[2]).focus(sys.argv[3])',path.dirname(desk),root,other.room]);
+    const focus=spawnSync(python,['-I','-B','-c','import sys;sys.path.insert(0,sys.argv[1]);from store import Store;Store(sys.argv[2]).focus(sys.argv[3])',path.dirname(desk),root,other.room]);
     assert.equal(focus.status,0);
     await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));window.dispatchEvent(new Event('focus'))});
     await wait(350);

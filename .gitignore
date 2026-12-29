@@ -12,6 +12,11 @@ __pycache__/
 *.dmg
 *.tar.gz
 *.pkg
+*.exe
+*.dll
+*.nupkg
+*.dpapi
+*.zip.sha256
 *.py[cod]
 .pytest_cache/
 .venv/

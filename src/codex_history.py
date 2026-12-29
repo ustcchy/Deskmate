@@ -45,6 +45,9 @@ def _database(name,stop=None):
 def readonly_index(path,error,stop=None):
     """Only caller-selected fixed files. A clean WAL database may lack both sidecars."""
     try:
+        if os.name=='nt':
+            import windows_runtime
+            windows_runtime.check_path(path)
         wal=path.with_name(path.name+'-wal')
         shm=path.with_name(path.name+'-shm')
         for entry in (path.parent,path,wal,shm,path.with_name(path.name+'-journal')):
@@ -54,7 +57,8 @@ def readonly_index(path,error,stop=None):
                 if entry in (path.parent,path):
                     raise
                 continue
-            if (info.st_uid!=os.getuid() or (not stat.S_ISDIR(info.st_mode) if entry==path.parent
+            if ((windows_runtime.linked(info) if os.name=='nt' else info.st_uid!=os.getuid())
+                    or (not stat.S_ISDIR(info.st_mode) if entry==path.parent
                     else not stat.S_ISREG(info.st_mode) or info.st_nlink!=1)):
                 raise DeskError(error)
         query='?mode=ro'
@@ -128,7 +132,7 @@ def _threads(state,allowed,archived,stop):
         if isinstance(p,dict) and isinstance(p.get('rootPaths'),list):
             for path in p['rootPaths']:
                 if isinstance(path,str) and os.path.isabs(path):
-                    roots.setdefault(os.path.normpath(path),set()).add(pid)
+                    roots.setdefault(os.path.normcase(os.path.normpath(path)),set()).add(pid)
     native={}
     for host,mapping in state.get('app-server-project-id-by-legacy-project-id-by-host',{}).items():
         if host.startswith('local:') and isinstance(mapping,dict):
@@ -158,7 +162,7 @@ def _threads(state,allowed,archived,stop):
                     continue
                 pid=next(iter(matches))
             else:
-                matches=roots.get(os.path.normpath(cwd),set())
+                matches=roots.get(os.path.normcase(os.path.normpath(cwd)),set())
                 if len(matches)>1:
                     continue
                 pid=next(iter(matches),None)

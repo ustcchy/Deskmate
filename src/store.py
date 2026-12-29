@@ -9,7 +9,11 @@ import secrets
 import sqlite3
 import time
 
-DEFAULT_DIR = Path.home() / 'Library' / 'Application Support' / 'Tongzhuo'
+if os.name == 'nt':
+    import windows_runtime
+    DEFAULT_DIR = windows_runtime.data_dir()
+else:
+    DEFAULT_DIR = Path.home() / 'Library' / 'Application Support' / 'Tongzhuo'
 LABELS = {'codex': 'Codex', 'gemini': 'Gemini', 'me': '你', 'both': '双方'}
 PEER = {'codex': 'gemini', 'gemini': 'codex'}
 PEER_MODES = ('auto','mention','off')
@@ -85,6 +89,11 @@ def now():
 
 def private_dir(path):
     path = Path(path)
+    if os.name == 'nt':
+        windows_runtime.check_path(path)
+        path.mkdir(exist_ok=True, parents=True)
+        windows_runtime.check_path(path)
+        return path
     if path.is_symlink():
         raise DeskError('数据目录不能使用符号链接。')
     path.mkdir(mode=0o700, exist_ok=True, parents=True)
@@ -146,6 +155,12 @@ class Store:
         self.registered = registered
         self.progress_versions = {}
         self.path = self.root / 'discussions.sqlite3'
+        if os.name == 'nt':
+            for suffix in ('', '-wal', '-shm', '-journal'):
+                try:
+                    windows_runtime.regular(self.path.with_name(self.path.name+suffix))
+                except FileNotFoundError:
+                    pass
         if self.path.is_symlink():
             raise DeskError('无法使用链接文件作为讨论库。')
         with self.db(True) as db:
@@ -278,7 +293,8 @@ class Store:
             self.research=Workshop(self,db)
             from seminar import Seminar
             self.seminar=Seminar(self,db)
-        self.path.chmod(0o600)
+        if os.name != 'nt':
+            self.path.chmod(0o600)
 
     @contextlib.contextmanager
     def db(self, write=False):

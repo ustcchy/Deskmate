@@ -5,7 +5,7 @@ from pathlib import Path
 import time
 import uuid
 sys.dont_write_bytecode=True
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
+sys.path.insert(0,sys.argv[2] if len(sys.argv)>2 else str(Path(__file__).resolve().parents[1]/'src'))
 from store import Store,DeskError
 from turns import Runner
 from desktop import serve

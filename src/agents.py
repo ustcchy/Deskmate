@@ -67,7 +67,17 @@ def _agy_paths():
         yield ROOT.parent/'.runtime/agy'
 
 
+def codex_executable():
+    if os.name == 'nt':
+        from windows_runtime import executable
+        return executable('codex')
+    return CODEX
+
+
 def agy_executable():
+    if os.name == 'nt':
+        from windows_runtime import executable
+        return executable('gemini')
     for path in _agy_paths():
         binary=_verified_agy(path)
         if binary:
@@ -83,7 +93,13 @@ GEMINI={'gemini-4-neon':('Gemini Neon',4),'gemini-4-carbon':('Gemini Carbon',3),
 def catalog():
     codex=[]
     try:
-        raw=json.loads((Path.home()/'.codex/models_cache.json').read_bytes())
+        cache=Path.home()/'.codex/models_cache.json'
+        if os.name=='nt':
+            from windows_runtime import data_dir
+            own=data_dir()/'Codex/models_cache.json'
+            if own.is_file() and not own.is_symlink():
+                cache=own
+        raw=json.loads(cache.read_bytes())
         for m in raw['models']:
             if m.get('visibility')!='list' or not re.fullmatch(r'gpt-[a-z0-9.\-]{1,80}',m['slug']):
                 continue
@@ -576,6 +592,9 @@ class Stream:
 
 
 def terminate(proc):
+    if os.name == 'nt':
+        import windows_runtime
+        return windows_runtime.terminate(proc)
     if proc.poll() is None:
         try:
             os.killpg(proc.pid,signal.SIGTERM)
@@ -592,10 +611,16 @@ def terminate(proc):
 _proxy_cache=(None,{})
 
 def system_proxy():
-    """Read active macOS settings. Only local proxy addresses enter the child environment."""
+    """Read system settings. Only local proxy addresses enter the child environment."""
     global _proxy_cache
     stamp,values=_proxy_cache
     if stamp is not None and time.monotonic()-stamp<5:
+        return values
+    if os.name == 'nt':
+        import urllib.request
+        from windows_runtime import loopback_proxies
+        values=loopback_proxies(urllib.request.getproxies())
+        _proxy_cache=(time.monotonic(),values)
         return values
     values={}
     try:
@@ -616,9 +641,13 @@ def system_proxy():
 def client_env():
     env={'PATH':'/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin',
          'HOME':str(Path.home()),'LANG':'en_US.UTF-8','NO_COLOR':'1'}
+    if os.name == 'nt':
+        from windows_runtime import environment
+        env=environment()
     proxy=system_proxy()
     if proxy:
         env.update(proxy)
         env['NO_PROXY']='localhost,127.0.0.1,::1'
-        env.update({k.lower():v for k,v in list(env.items()) if k.endswith('_PROXY')})
+        if os.name != 'nt':
+            env.update({k.lower():v for k,v in list(env.items()) if k.endswith('_PROXY')})
     return env

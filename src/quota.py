@@ -76,7 +76,8 @@ def read_windows(role,root=DEFAULT_DIR):
         else:
             result=subprocess.run([str(agy_executable()),'usage','--json'],cwd=cwd,env=client_env(),
                                   stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL,check=True,timeout=18)
+                                  stderr=subprocess.DEVNULL,check=True,timeout=18,
+                                  creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             data=json.loads(result.stdout)
         return windows(role,data)
 

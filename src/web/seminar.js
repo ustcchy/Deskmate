@@ -1,6 +1,6 @@
 'use strict';
 // Keep chat input, settings, scrolling and the native bridge intact when the whole mode changes.
-window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast,dialog,modal,field,bindHistory,readHistory,
+window.DeskSeminar=function({windows,$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast,dialog,modal,field,bindHistory,readHistory,
     setHTML,setPanel,writeClipboard,level,quotaPanel,sumUsage,storageLabel,number,duration,progressLog,liveUsage,models,active}){
  const frame=$('meeting'),stream=$('m-stream'),input=$('m-input'),aside=$('m-aside');
  const providers={codex:'Codex',gemini:'Gemini',deepseek:'DeepSeek',custom:'自定义 API'};
@@ -167,7 +167,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    rooms=response.rooms.filter(r=>r.seminar_state);
    $('m-version').textContent=response.appVersion;
    $('m-version').title='安装包 '+(response.packageVersion||response.appVersion);
-   $('m-update').title='检查更新';
+   $('m-update').title=windows?'查看 Windows 版更新方式':'检查更新';
    checks=response.agentChecks||{};
    refreshChecks();
  }
@@ -211,7 +211,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
      el.dataset.state=state||'';
      el.textContent=({checking:'正在检查…',pending:'等待浏览器登录…',network:'连接中断，请检查网络或代理',
        ready:isNative(k)?'登录验证通过':'连接正常，已找到模型',login:isNative(k)?'需要重新登录':'请检查 API Key 与权限',
-       key:'请设置 API Key',config:'本机配置无法读取，请检查 config.json',model:'请核对模型名和 API 地址',balance:'账户余额不足',busy:'请求频繁，请稍后再试',
+       key:'请设置 API Key',config:windows?'无法读取本机密钥，请检查当前 Windows 账户':'本机配置无法读取，请检查 config.json',model:'请核对模型名和 API 地址',balance:'账户余额不足',busy:'请求频繁，请稍后再试',
        redirect:'已拒绝重定向，请填写最终地址',unavailable:k==='gemini'?'未找到 agy，请选择本机 CLI':'未找到客户端',unknown:'验证未完成，请检查服务或网络'})[state]||(isNative(k)?'尚未检查':'连接待检查');
      for(const b of qa('button[data-provider="'+k+'"]',modal))b.disabled=['checking','pending'].includes(state);
    }
@@ -953,14 +953,14 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    }).join('');
    function providerPanel(k){
      const custom=k==='custom',native=isNative(k),p=agents[k];
-     const hint={codex:'使用 ChatGPT 自带的 Codex，检查时读取账户额度。',gemini:'使用本机的 Antigravity CLI（agy）。',
+     const hint={codex:windows?'使用本机 codex.exe，登录与其他应用分开。':'使用 ChatGPT 自带的 Codex，检查时读取账户额度。',gemini:'使用本机的 Antigravity CLI（agy）。',
        deepseek:'保存一次，重启和更新后自动沿用。',custom:'兼容 OpenAI 的接口，密钥按地址单独保存。'}[k];
      const control=(op,key,label)=>action(op,key,label,'btn subtle',`data-provider="${k}" aria-label="${providers[k]} · ${label}"`);
      return `<section id="m-agent-${k}" class="m-agent-card">
        <h3><b><i class="m-service" aria-hidden="true">${k==='custom'?ic('plug'):providers[k][0]}</i>${providers[k]}${native?'':`<small class="m-key-status" id="m-key-${k}" aria-live="polite"></small>`}</b>
          <span id="m-status-${k}" aria-live="polite"></span></h3><p class="m-muted">${hint}</p>
        <div class="m-account">${native?control('login','user','登录'):custom?'':control('console','user','登录开放平台')}
-       ${k==='gemini'?control('choose-agy','settings','选择 agy'):''}${native?'':control('api-key','lock','设置 API Key')}${control('check','plug','检查连接')}</div>
+       ${k==='gemini'?control('choose-agy','settings',windows?'选择 agy.exe':'选择 agy'):windows&&k==='codex'?control('choose-codex','settings','选择 codex.exe'):''}${native?'':control('api-key','lock','设置 API Key')}${control('check','plug','检查连接')}</div>
        ${field('m-cap-'+k,'默认能力',custom?'':'适合承担的任务',p.specialty,true)}
        ${custom?`<div class="m-connection-fields">${field('m-api-label','名称','例如 Qwen',p.label)+field('m-api-model','模型','模型 ID',p.model)+field('m-api-url','基础地址','https://example.com/v1',p.url)}</div>`:''}
        </section>`;
@@ -972,7 +972,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
        <button type="button" class="icon-btn" title="向右查看" aria-label="向右查看模型">${ic('angle')}</button>
      </div>
      <div class="m-agent-grid" tabindex="0" role="region" aria-label="模型与连接，可左右滚动">${Object.keys(providers).map(providerPanel).join('')}</div>
-     <p class="m-muted m-privacy">${ic('lock')}密钥以明文保存在本机 config.json，更新后沿用。API 连接检查仅查询 /models，研讨时会发送相关内容，可能产生费用。</p></section>`;
+     <p class="m-muted m-privacy">${ic('lock')}${windows?'密钥由当前 Windows 账户加密保存在本机':'密钥以明文保存在本机 config.json'}，更新后沿用。API 连接检查仅查询 /models，研讨时会发送相关内容，可能产生费用。</p></section>`;
    dialog({title:local?'本场成员与分工':'设置',icon:local?'people':'settings',wide:true,cancel:'取消',ok:local?'应用到本场':'保存设置',
      content:`<div class="m-config-shell">${nav}<div class="m-form-scroll">
        <section data-page="general"><p class="m-muted m-config-tip">${local?'仅在本场生效。首次发言后成员固定。':'选择新研讨的默认成员。登录和默认能力在「模型与连接」中调整。'}</p>
@@ -1162,9 +1162,9 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
       close();return;
     case 'settings':return editDefaults();
     case 'account':editDefaults();qs('[data-page-link=agents]',modal).click();$('m-agent-'+ds.provider).scrollIntoView({block:'nearest'});return;
-    case 'choose-agy':{
-      const result=await api('choose-agy');
-      if(!result.cancelled){await call('check_agent',{provider:'gemini'});await sync()}
+    case 'choose-codex':case 'choose-agy':{
+      const result=await api(op);
+      if(!result.cancelled){await call('check_agent',{provider:op==='choose-agy'?'gemini':'codex'});await sync()}
       return;
     }
     case 'console':return api('agent-console');
@@ -1174,7 +1174,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
       const result=await api('agent-key',keyTarget(provider));
       if(!el.isConnected)return;
       if(result.status==='invalid')throw Error('请输入完整的 API Key，不要包含空格或换行。');
-      if(result.status==='failed')throw Error('无法保存。请检查本机 config.json 的格式、文件权限和可用磁盘空间。');
+      if(result.status==='failed')throw Error(windows?'无法保存密钥，请检查 Windows 账户、目录权限和可用空间。':'无法保存。请检查本机 config.json 的格式、文件权限和可用磁盘空间。');
       if(['saved','removed'].includes(result.status)){
         const saved=result.status==='saved';
         resetChecks[provider]={at:checks[provider]?.at||0,label:saved?'连接待检查':'已移除密钥'};
