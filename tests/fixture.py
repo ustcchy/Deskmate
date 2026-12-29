@@ -51,7 +51,16 @@ def fake_quota(who):
 
 def meeting(job,report,stop):
     role,task,data=job['role'],job['kind'],job['context']
-    report('正在整理材料',metrics={'usage':dict(total=800,input=652,output=148,cached=120)})
+    start=job['started']
+    events=[dict(at=start,kind='ready',label='客户端已就绪')]
+    if task=='side':
+        events.append(dict(at=start,kind='note',label='进度更新',text='私聊专属进度'))
+    elif role=='a' and task=='draft':
+        events.extend([dict(at=start+20,kind='summary',label='思考摘要',text='已核对两组样本的配对关系。'),
+                       dict(at=start+40,kind='web',label='搜索公开网页')])
+    elif role=='a':
+        events.append(dict(at=start+30,kind='note',label='进度更新',text='本轮核对输入的先后顺序。'))
+    report('正在整理材料',metrics={'events':events,'usage':dict(total=800,input=652,output=148,cached=120)})
     if stop.wait(.75 if role=='b' else .18):
         raise DeskError('已停止。')
     if task=='side':

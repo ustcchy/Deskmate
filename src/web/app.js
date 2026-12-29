@@ -633,7 +633,7 @@ function progressLog(a,who,summary='',history=false){
  for(const [i,e] of ev.entries()){
    if(i===4&&m.omitted)log+='<small class="phase-extra">中间省略 '+number(m.omitted)+' 条进展</small>';
    const delta=offset(e.at-a.queued);
-   const icon={mention:'bubble',reuse:'arrows',web:'web',webDone:'checks',command:'terminal',commandDone:'check',review:'shield',connect:'plug',ready:'check',start:'arrowUp',retry:'reset',step:'check',checkpoint:'checks',work:'spark',answer:'bubble',finish:'check',summary:'spark',note:'edit'}[e.kind];
+   const icon={history:'notebook',mention:'bubble',reuse:'arrows',web:'web',webDone:'checks',command:'terminal',commandDone:'check',review:'shield',connect:'plug',ready:'check',start:'arrowUp',retry:'reset',step:'check',checkpoint:'checks',work:'spark',answer:'bubble',finish:'check',summary:'spark',note:'edit'}[e.kind];
    if(e.kind==='connect'&&m.ready)continue;
    if(e.kind==='start'&&m.ready&&e.at-m.ready<100)continue;
    if(e.kind==='finish'&&['answer','step','checkpoint'].includes(ev[i-1]?.kind)&&e.at-ev[i-1].at<100)continue;
@@ -2163,7 +2163,7 @@ window.addEventListener('resize',()=>{if(!locked){sizePanels();composerSize();up
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&key)renderRooms();if(!document.hidden&&key&&!locked&&!busy)sync().catch(()=>{if(!locked)renderBar()});watch()});
 window.addEventListener('pageshow',e=>{if(e.persisted&&key&&!locked)sync(true).catch(()=>lockView())});
 const seminar=window.DeskSeminar({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast,dialog,modal,field,bindHistory,readHistory,
- setHTML,setPanel,writeClipboard,level,quotaPanel,sumUsage,storageLabel,number,duration,models:()=>catalog,active});
+ setHTML,setPanel,writeClipboard,level,quotaPanel,sumUsage,storageLabel,number,duration,progressLog,liveUsage,models:()=>catalog,active});
 const workshop=window.DeskWorkshop({$,qs,qa,btn,ic,esc,room,rows,withModels,isDemo,name,roles,avatar,handle,
  api,sync,toast,dialog,modal,dialogError,writeClipboard,fmt,day,closeDrawers,bottom,composerSize,saveDraft,
  peerLimit,quotaRules,turns:()=>turns,defaults:()=>defaults});

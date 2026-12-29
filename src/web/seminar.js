@@ -1,7 +1,7 @@
 'use strict';
 // Keep chat input, settings, scrolling and the native bridge intact when the whole mode changes.
 window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast,dialog,modal,field,bindHistory,readHistory,
-    setHTML,setPanel,writeClipboard,level,quotaPanel,sumUsage,storageLabel,number,duration,models,active}){
+    setHTML,setPanel,writeClipboard,level,quotaPanel,sumUsage,storageLabel,number,duration,progressLog,liveUsage,models,active}){
  const frame=$('meeting'),stream=$('m-stream'),input=$('m-input'),aside=$('m-aside');
  const providers={codex:'Codex',gemini:'Gemini',deepseek:'DeepSeek',custom:'自定义 API'};
  const isNative=p=>p==='codex'||p==='gemini';
@@ -15,7 +15,9 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
  const states={planning:'筹备中',ready:'待确认',live:'研讨中',stopped:'已停止',finished:'已结束'};
  const work={draft:'独立调研',speak:'交叉讨论',experiment:'实验验证',verify:'复核结果',read:'核对原文',followup:'处理补充'};
  const people=['chair','a','b','scribe'];
- const tabs=['stats','minutes','private','plan'];
+ const tabs=['stats','minutes','thoughts','private','plan'];
+ const byAnswer=new Map();
+ let thoughtRole=null,thoughtTurn=0;
  const md=window.DeskMarkdown;
  const body=text=>`<div class="msg-body">${md.render(text||'')}</div>`;
  const action=(id,icon,title,cls='btn',extra='')=>btn('m-'+id,icon,title,cls,extra);
@@ -60,7 +62,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
  function select(target){
    leaveReport(false);
    remember();id=target;data=null;turns=[];messages=[];version=0;files=null;roomChanged=true;
-   side='chair';restore();match=0;
+   side='chair';restore();match=0;clearThoughts();
    $('m-find').hidden=true;$('m-search').value='';$('m-menu').hidden=true;
    md.clear();close();for(const panel of ['m-plan','m-minutes','m-stats','m-aside-stream'])$(panel).scrollTop=0;
  }
@@ -125,6 +127,8 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
      data=r.seminar;turns=r.turns;messages=r.messages;
      byPost=new Map(data.posts.map(p=>[p.message,p]));
      taskMap=new Map(data.tasks.map(t=>[t.turn,t]));
+     byAnswer.clear();
+     for(const t of turns)if(t.question==null&&t.answer)byAnswer.set(t.answer,t);
      version=room().version;
    }else if(r.progress){
      for(const delta of r.progress){
@@ -142,7 +146,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
  function reset(){
    leaveReport(false);reportPositions.clear();switchMode(false);drafts.clear();views.clear();id='';data=prefs=null;
    rooms=[];messages=[];turns=[];quote=sideQuote=null;lastSend=null;input.value=aside.value='';
-   byPost.clear();taskMap.clear();$('m-posts').replaceChildren();
+   clearThoughts();byPost.clear();taskMap.clear();$('m-posts').replaceChildren();
    for(const key of ['m-list','m-posts','m-title','m-status','m-approval','m-activity','m-minutes','m-stats','m-plan','m-intro',
                       'm-aside-stream','m-aside-quote','m-quote'])setHTML(key,'');
  }
@@ -194,7 +198,8 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    const meta=byPost.get(m.id),pub=m.status==='sent',mine=m.sender==='me';
    const ref=meta?.refs.map(s=>action('jump',null,'#'+s,'m-link',`data-seq="${s}"`)).join(' ')||'';
    const tools=icon('copy','copy','复制',`data-mid="${m.id}"`)+(pub?icon('ask','quote','侧边提问',`data-mid="${m.id}"`)+
-     icon('cite','link','在群里引用',`data-mid="${m.id}"`):'');
+     icon('cite','link','在群里引用',`data-mid="${m.id}"`):'')+
+     (byAnswer.get(m.id)?.role===m.sender?icon('thought','spark','查看这条发言的思考过程',`data-mid="${m.id}"`):'');
    const detail=meta?.decision?`<div class="m-reason">调整原因　${esc(meta.decision)}</div>`:'';
    const receipt=(receipts.get(m.id)||[]).map(x=>`<span>${esc(x)}</span>`).join('');
    return `<article class="m-post ${mine?'mine':''} ${m.sender==='system'?'notice-post':''}" id="m-post-${m.id}">
@@ -219,7 +224,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    const posts=$('m-posts');
    let changed=false;
    for(const [i,m] of allowed.entries()){
-     const stamp=[m.id,m.status,day(m.created),...(receipts.get(m.id)||[])].join('|');
+     const stamp=[m.id,m.status,day(m.created),byAnswer.get(m.id)?.id,...(receipts.get(m.id)||[])].join('|');
      const current=posts.children[i];
      if(current?.dataset.stamp===stamp)continue;
      if(current)current.outerHTML=line(m,receipts);
@@ -267,7 +272,8 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
      if(t.state==='failed'){html+=failure(t);continue}
      if(!active(t)||w==='scribe'||!showAll()&&w!=='chair')continue;
      const stage=queues[w]||t.stage||work[taskMap.get(t.id)?.kind]||(t.state==='queued'?'等待处理':'正在处理');
-     html+=`<span class="m-busy">${avatar(w)}${titles[w]} · ${esc(stage)}<i></i></span>`;
+     html+=action('thought',null,`${avatar(w)}${titles[w]} · ${esc(stage)}<i></i>`,'m-busy',
+       `data-tid="${t.id}" title="查看当前任务的思考过程"`);
    }
    const follow=near(stream);
    if(setHTML('m-activity',html)&&follow&&data?.state!=='ready')bottom();
@@ -307,7 +313,11 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    if(!m)return;
    close();if(!showAll()){views.set(id,'all');header();timeline()}
    const el=$('m-post-'+m.id);
-   el?.scrollIntoView({block:'center'});
+   // Align the message header with the reading area, even for a multi-screen reply.
+   if(el){
+     stream.scrollTop+=el.getBoundingClientRect().top-stream.getBoundingClientRect().top-12;
+     scroll();
+   }
    if(el){el.classList.add('selected-post');setTimeout(()=>el.classList.remove('selected-post'),1500)}
  }
 
@@ -470,6 +480,82 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    const panel=$('m-aside-stream'),follow=near(panel);
    if(setHTML('m-aside-stream',posts||`<div class="m-note-empty">${ic('bubble')}<h4>单独问${titles[side]}</h4><p>这段对话不会发到群里，也不会进入会议纪要。可在发言旁选择引用原文。</p></div>`)&&follow)panel.scrollTop=panel.scrollHeight;
  }
+ function clearThoughts(){
+   thoughtRole=null;thoughtTurn=0;byAnswer.clear();
+   for(const k of ['m-thought-roles','m-thought-turn','m-thought-log'])setHTML(k,'');
+   $('m-thought-log').scrollTop=0;
+ }
+ // Use only the same public progress events as the chat view. Never infer a turn by timestamp.
+ function attemptLog(a,provider){
+   const metrics=a.metrics||{};
+   const events=[];
+   let hasText=false;
+   for(const e of metrics.events||[]){
+     const shown={kind:e.kind,at:e.at,label:e.label};
+     if(e.kind==='summary'||e.kind==='note'){
+       if(!e.text)continue;
+       shown.text=e.text;hasText=true;
+     }
+     events.push(shown);
+   }
+   const log=progressLog({...a,metrics:{...metrics,events}},provider);
+   return log+(a.ended&&!hasText?'<p class="m-no-summary">本轮没有可显示的思考摘要。</p>':'');
+ }
+ function renderThoughts(){
+   const log=$('m-thought-log'),picker=$('m-thought-turn');
+   const group=turns.filter(t=>t.question==null);
+   const last=group.findLast(t=>active(t)&&t.role!=='scribe')||group.findLast(t=>t.role!=='scribe');
+   const who=thoughtRole||last?.role||'chair';
+   const list=group.filter(t=>t.role===who).reverse();
+   const t=thoughtTurn?list.find(row=>row.id===thoughtTurn):list[0];
+   setHTML('m-thought-roles',people.map(w=>{
+     const busy=group.some(x=>x.role===w&&active(x));
+     return action('thought-role',null,avatar(w)+'<span>'+esc(titles[w])+'</span>'+
+       (busy?'<i class="m-state-dot live" aria-label="进行中"></i>':''),'m-thought-role',
+       `data-who="${w}" aria-pressed="${who===w}"`);
+   }).join(''));
+   const ids=new Map(messages.map(m=>[m.id,m]));
+   const taskLabel=row=>{
+     const post=ids.get(row.answer);
+     const kind=taskMap.get(row.id)?.kind;
+     if(row.role==='scribe')return '记录 #'+row.upto;
+     if(post?.status==='brief'||!row.upto&&!post?.seq)return '筹备';
+     const job=work[kind]||(row.role==='chair'?'主持研讨':'回应提问');
+     return (post?.seq&&post.sender===row.role?'#'+post.seq+' · ':'')+job;
+   };
+   picker.hidden=!list.length;
+   setHTML(picker.id,'<option value="0">跟随最新</option>'+list.map(row=>
+     `<option value="${row.id}">${esc(taskLabel(row))}　${fmt(row.created)}</option>`).join(''));
+   picker.value=String(thoughtTurn);
+   if(!t){
+     setPanel(log,`<div class="m-note-empty">${ic('spark')}<h4>${esc(titles[who])} 暂无记录</h4><p>开始工作后，可在这里查看公开的思考摘要和任务进度。</p></div>`);
+     return;
+   }
+   const a=t.state==='queued'?null:t.attempts.at(-1),post=ids.get(t.answer);
+   const state=active(t)?queues[who]||t.stage||(t.state==='queued'?'排队中':'正在处理'):
+     ({done:'已完成',failed:'未完成',paused:'已停止',cancelled:'已取消'})[t.state]||'已结束';
+   const started=a?.queued||(t.state==='queued'?t.updated:t.created);
+   const clock=active(t)?`<time data-clock="${started}"></time>`:duration((a?.ended||t.updated)-started);
+   const earlier=t.attempts.filter(row=>row!==a).map((row,i)=>
+     `<details data-key="attempt-${row.id}"><summary>第 ${i+1} 次尝试 · ${duration((row.ended||t.updated)-row.queued)}</summary>
+     ${attemptLog(row,row.profile.provider)}</details>`).join('');
+   const link=post?.seq&&post.sender===who?action('jump',null,'查看原文','m-link',`data-seq="${post.seq}"`):'';
+   const content=`<div class="m-panel-title"><h3>${esc(t.profile.name||t.profile.model)}</h3>${link}</div>
+     <div class="reason-meta">${esc(taskLabel(t))} · ${day(t.created)} ${fmt(t.created)}</div>
+     <div class="reason-status ${t.state}"><span>${esc(state)}</span><span class="push">${clock}</span></div>
+     ${t.error?'<p class="danger">'+esc(t.error)+'</p>':''}
+     ${a?attemptLog(a,t.profile.provider):''}
+     ${a?'<div class="turn-usage">'+esc(liveUsage(t))+'</div>':''}${earlier}`;
+   const changed=log.dataset.turn!==String(t.id);
+   setPanel(log,content);log.dataset.turn=String(t.id);
+   for(const clock of qa('[data-clock]',log))clock.textContent=duration(Date.now()-Number(clock.dataset.clock));
+   if(changed)log.scrollTop=0;
+ }
+ $('m-thought-turn').addEventListener('change',e=>{
+   const row=turns.find(t=>t.id===Number(e.target.value)&&t.question==null);
+   if(row)thoughtRole=row.role;
+   thoughtTurn=row?.id||0;renderThoughts();$('m-thought-log').scrollTop=0;
+ });
  function panel(){
    for(const k of tabs){
      const chosen=k===tab;
@@ -477,6 +563,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
      qs(`#m-inspector [data-tab="${k}"]`).setAttribute('aria-selected',String(chosen));
    }
    if(tab==='minutes')renderMinutes();
+   if(tab==='thoughts')renderThoughts();
    if(tab==='stats')stats();
    if(tab==='private'){renderSide();sizeInput(aside)}
    if(tab==='plan')renderPlan();
@@ -878,6 +965,15 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
       frame.classList.toggle('details-hidden');panel();return;
     case 'close':return close();
     case 'tab':tabTo(ds.tab);if(tab==='stats')await sync(false,'',true);return;
+    case 'thought':{
+      const t=mid?byAnswer.get(mid):turns.find(v=>v.id===Number(ds.tid));
+      if(!t||t.question!=null)return;
+      thoughtRole=t.role;thoughtTurn=t.id;tabTo('thoughts');$('m-thought-log').scrollTop=0;
+      return;
+    }
+    case 'thought-role':
+      if(!people.includes(ds.who))return;
+      thoughtRole=ds.who;thoughtTurn=0;renderThoughts();$('m-thought-log').scrollTop=0;return;
     case 'refresh':return sync(false,'',true);
     case 'view':views.set(id,ds.view);header();timeline(true);return;
     case 'example':return insert((input.value&&!/\s$/.test(input.value)?'\n':'')+ds.text);

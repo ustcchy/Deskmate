@@ -103,6 +103,8 @@ class Trio(unittest.TestCase):
                 summary,answer=clients.generate(job,lambda *a:reports.append(a),threading.Event())
             self.assertEqual(summary,'')
             self.assertEqual(reports[-1][2]['usage']['total'],14)
+            self.assertEqual([e['kind'] for e in reports[-1][2]['events']],['start','answer'])
+            self.assertFalse(any('text' in e for e in reports[-1][2]['events']))
             sent=gen.call_args.args
             self.assertNotIn('example.com',sent[3])
             self.done(job,answer)

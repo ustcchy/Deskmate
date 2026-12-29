@@ -114,7 +114,8 @@ def generate(store,job,report,stop):
     job=store.before_prompt(job)
     profile=job['profile']
     prompt=instructions(job,'当前仅能对话，无法访问本机、历史或工具。')
-    report('正在等待 API 回复')
+    start=dict(kind='start',label='请求 API 回复',at=now())
+    report('正在等待 API 回复','',dict(events=[start],promptChars=len(prompt)))
     result=request(profile['provider'],job['api_base'],profile['model'],prompt,stop)
     if result.get('state')!='ready' or not result.get('text'):
         reason={'key':'请在 Agent 页面设置 API Key。','login':'密钥未通过验证，请检查 API Key 和访问权限。',
@@ -122,7 +123,8 @@ def generate(store,job,report,stop):
                 'partial':'API 回复不完整，请缩短上下文后再试。','redirect':'已拒绝 API 重定向，请核对地址。'}
         raise DeskError(reason.get(result.get('state'),'API 请求失败，请检查地址、网络和模型。'))
     usage=result.get('usage') or {}
-    report('已收到回复','',dict(usage=token_usage(dict(input_tokens=usage.get('prompt_tokens'),
+    end=dict(kind='answer',label='已收到 API 回复',at=now())
+    report('已收到回复','',dict(events=[start,end],settled=bool(usage),usage=token_usage(dict(input_tokens=usage.get('prompt_tokens'),
            output_tokens=usage.get('completion_tokens'),total_tokens=usage.get('total_tokens'))),
-           lastActivity=now(),promptChars=len(prompt)))
+           lastActivity=end['at'],terminal=end['at'],promptChars=len(prompt),outputChars=len(result['text'])))
     return '',result['text']

@@ -205,12 +205,18 @@
     <header class="m-tabs" role="tablist" aria-label="研讨侧栏">
       <button role="tab" aria-controls="m-stats" data-action="m-tab" data-tab="stats">统计</button>
       <button role="tab" aria-controls="m-minutes" data-action="m-tab" data-tab="minutes">会议纪要</button>
+      <button role="tab" aria-controls="m-thoughts" data-action="m-tab" data-tab="thoughts">思考过程</button>
       <button role="tab" aria-controls="m-private" data-action="m-tab" data-tab="private">侧边对话</button>
       <button role="tab" aria-controls="m-plan" data-action="m-tab" data-tab="plan">议程</button>
       <button class="icon-btn close-inspector" data-icon="x" data-action="m-panel" title="收起研讨侧栏"></button>
     </header>
     <div class="m-scroll" role="tabpanel" tabindex="0" id="m-minutes" hidden></div>
     <div class="m-scroll" role="tabpanel" tabindex="0" id="m-stats"></div>
+    <div id="m-thoughts" role="tabpanel" hidden>
+      <div id="m-thought-roles" role="group" aria-label="选择成员"></div>
+      <select id="m-thought-turn" aria-label="选择发言轮次"></select>
+      <div id="m-thought-log" class="m-scroll reason-scroll" tabindex="0"></div>
+    </div>
     <div id="m-private" role="tabpanel" hidden>
       <div id="m-aside-roles" class="choices"></div>
       <div id="m-aside-stream" tabindex="0" class="m-scroll"></div>

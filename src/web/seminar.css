@@ -364,7 +364,40 @@ dialog.m-config{width:min(970px,96vw)}
 .m-expertise{margin-top:5px;color:var(--normal)}
 .m-config .m-default-skill{margin:5px 0;overflow-wrap:anywhere}
 .m-config-group h3 span:last-child{overflow-wrap:anywhere}
-.m-tabs [role=tab]{white-space:nowrap;padding-inline:6px}
+.m-tabs [role=tab]{white-space:nowrap;padding-inline:5px}
+#m-thoughts{display:flex;flex-direction:column;flex:1;min-height:0}
+#m-thought-roles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:15px 15px 10px}
+.m-thought-role{display:flex;align-items:center;gap:8px;padding:7px 9px;min-width:0;border:1px solid transparent;font-size:13px;color:var(--normal)}
+.m-thought-role:hover,.m-busy:hover{background:var(--hover);color:var(--brandInk)}
+.m-thought-role[aria-pressed=true]{background:var(--active);color:var(--brandInk);font-weight:590}
+.m-thought-role .m-avatar{width:23px;height:23px;border-radius:7px;font-size:12px}
+.m-thought-role .m-avatar .i{width:15px;height:15px}
+.m-thought-role span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m-thought-role .m-state-dot{margin-left:auto}
+#m-thought-turn{align-self:stretch;margin:0 16px 12px;background:var(--sub);color:var(--normal);font-size:12.5px;padding:8px 10px;border:1px solid var(--line);border-radius:9px}
+#m-thought-log{padding:16px 20px 32px;border-top:1px solid var(--line)}
+#m-thought-log .m-panel-title{margin-bottom:5px}
+#m-thought-log .m-panel-title h3{min-width:0;display:block;overflow-wrap:anywhere}
+#m-thought-log .m-panel-title button{flex:none}
+#m-thought-log .m-link{font-size:12px}
+#m-thought-log .reason-status{margin:11px 0 12px}
+#m-thought-log .reason-status .push{white-space:nowrap;font-weight:460;font-variant-numeric:tabular-nums}
+#m-thought-log .phase-line{padding:5px 0}
+#m-thought-log .phase-note{background:var(--sub);border-radius:10px;padding:9px 12px;user-select:text}
+#m-thought-log .m-no-summary{font-size:12px;color:var(--dim);margin:9px 0}
+#m-thought-log .m-note-empty{padding-top:8vh}
+#m-thought-log .turn-usage{font-size:12px;color:var(--dim)}
+@media(max-width:490px){
+ .m-tabs{padding-inline:5px;gap:1px}
+ .m-tabs [role=tab]{font-size:12px;padding-inline:4px}
+ .m-tabs .close-inspector{width:26px;min-width:26px}
+ .m-by{flex-wrap:wrap;column-gap:5px;row-gap:0}
+ .m-post-tools .icon-btn{width:24px;height:26px}
+ .m-by b{overflow-wrap:anywhere}
+}
+@media(max-width:350px){
+ .m-tabs [role=tab]{padding-inline:3px}
+}
 @media(max-width:760px){
  .m-connection-fields{grid-template-columns:1fr 1.6fr}
  .m-connection-fields .field:last-child{grid-column:1/-1}

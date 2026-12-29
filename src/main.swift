@@ -406,13 +406,21 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         await new Promise(resolve=>setTimeout(resolve,40));
         const waitFor=async fn=>{
             for(let i=0;i<60;i++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,24))}
-            throw Error('seminar UI did not settle');
+            throw Error('seminar UI did not settle '+fn.toString());
         };
         document.querySelector('[data-action=m-enter]').click();
         await waitFor(()=>!get('meeting').hidden && get('m-intro').innerText.includes('研究'));
         get('m-new').click();
         await waitFor(()=>!!get('m-list').querySelector('[aria-current=true]'));
-        if(get('modal').open||get('m-input').disabled||document.querySelectorAll('#m-inspector [role=tab]').length!==4)throw Error('seminar preparation unavailable');
+        const tabs=[...document.querySelectorAll('#m-inspector [role=tab]')];
+        if(get('modal').open||get('m-input').disabled||tabs.map(b=>b.dataset.tab).join(',')!=='stats,minutes,thoughts,private,plan')
+            throw Error('seminar preparation unavailable');
+        const idle=()=>!get('default-recipient').disabled;
+        await waitFor(idle);
+        tabs[2].click();
+        await waitFor(()=>idle() && !get('m-thoughts').hidden && get('m-thought-roles').children.length===4);
+        tabs[0].click();
+        await waitFor(()=>idle() && !get('m-stats').hidden);
         const next=await desk.postMessage({action:'sync'});
         if(!next.rooms.some(r=>r.seminar_state==='planning')||next.seminarPreferences.mode!=='seminar')
             throw Error('separate seminar state not saved');
