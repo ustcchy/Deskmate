@@ -111,14 +111,15 @@ class Seminar:
                 config['agents'][person['provider']]['specialty']=person['specialty']
         # Upgrade only inherited text in global preferences. Leave all room
         # snapshots alone, and respect even an old phrase explicitly saved later.
-        if not config.pop('_abilityRevision',0):
+        revision=config.pop('_abilityRevision',0)
+        for stock in api.SPECIALTY_HISTORY[revision:]:
             for engine,agent in config['agents'].items():
-                if agent.get('specialty')==api.PREVIOUS_DEFAULTS.get(engine):
+                if engine in stock and agent.get('specialty')==stock[engine]:
                     agent['specialty']=api.DEFAULTS[engine]
             for role in WRITERS:
                 person=config['people'][role]
                 engine=person['provider']
-                if person.get('specialty')==api.PREVIOUS_DEFAULTS.get(engine):
+                if engine in stock and person.get('specialty')==stock[engine]:
                     person['specialty']=config['agents'][engine]['specialty']
         return row
 
@@ -135,7 +136,8 @@ class Seminar:
     def defaults(self,value):
         with self.store.db(True) as db:
             config=config_patch(default_config(self.catalog()),value,self.catalog())
-            db.execute('UPDATE seminar_preferences SET config=? WHERE id=1',(dumps(dict(config,_abilityRevision=1)),))
+            config['_abilityRevision']=len(api.SPECIALTY_HISTORY)
+            db.execute('UPDATE seminar_preferences SET config=? WHERE id=1',(dumps(config),))
 
     @staticmethod
     def exists(db,rid):

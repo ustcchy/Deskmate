@@ -2,27 +2,118 @@
 
 一位主持人，两位研究搭档。先商量议程，再独立调研、交叉核验，最后交给你一份能回到原文的报告。记录员只整理公开发言。
 
-**[下载最新版 · Mac（Apple 芯片）](https://github.com/ustcchy/Deskmate/releases/latest/download/Deskmate-macOS-arm64.zip)**　[所有版本](https://github.com/ustcchy/Deskmate/releases)　[安装与登录](安装说明.md)　[研讨指南](docs/主持人研讨.md)
+**[下载最新版 · Mac（Apple 芯片）](https://github.com/ustcchy/Deskmate/releases/latest/download/Deskmate-macOS-arm64.zip)**　[最新发行说明与校验值](https://github.com/ustcchy/Deskmate/releases/latest)　[安装与登录](安装说明.md)　[研讨指南](docs/主持人研讨.md)
 
-## 安装与更新
+适用于 **Apple 芯片的 Mac，macOS 13 或更高版本**。暂不支持 Intel Mac 和 Windows。应用已编译并内置 Python。只有 Codex 也能开会。
 
-适用于 Apple 芯片的 Mac，需要 macOS 13 或更新版本。解压后把 **Trio.app** 拖到「应用程序」再打开。应用已编译并内置 Python，无需安装编译工具。应用使用本机签名，未经 Apple 公证，首次打开可能出现系统提示。暂未提供 Windows 版。
+## 让 Codex 帮你装好
 
-左下角点「更新」查看 GitHub 正式版。4.3 起，确认后直接下载已编译的应用并校验、重启。4.1 和 4.2 的旧更新器仍需在本机编译这次升级。升级沿用当前讨论库和设置。分享给朋友请用上方下载链接，原独立版用户请用「更新」或选择 [Local 包](https://github.com/ustcchy/Deskmate/releases/latest/download/Deskmate-Local-macOS-arm64.zip)。
+把下面这段复制给**这台 Mac 上的 Codex**。想用特定服务，可以在末尾补一句，例如「我只用 Codex」或「第二位讨论者用 DeepSeek」。
 
-## 开始第一场研讨
+```text
+请阅读 https://github.com/ustcchy/Deskmate/blob/main/README.md ，按里面的步骤在这台 Mac 上安装并配置 Trio。
+先检查系统、已有安装和可用客户端。首次安装用 GitHub 最新正式版的普通包，核对 SHA-256、签名和版本。已有安装保留设置和讨论库，走应用内更新。
+首次配置优先用 Codex 主持和记录，讨论者用 Codex 和 Gemini。如果没有可用的 agy，就先用两个 Codex，不额外安装 Gemini。没有 Codex 时先告诉我可选方案。
+请完成你能操作的配置和连接检查。需要我登录、输入密钥或确认系统提示时告诉我点哪里。不要读取或复制凭据，不要修改我的全局客户端配置。
+保留原有授权。首次配置不要开启记忆与历史、命令或实验。保存后核对四个角色，停在发言前，不替我发消息或调用模型测试。
+最后告诉我安装位置、版本、四个角色用的服务、各项检查结果和还需我完成的步骤。
+```
 
-1. 打开左下角「设置」。在左侧选择「模型与连接」，登录、检查连接、填写各 Agent 的默认能力。在「通用」里安排主持人、两位成员和记录员。
-2. 点击「新建研讨」，首次发言前可选「选择成员与分工」，单独调整这一场。默认是 Codex 主持，Codex 和 Gemini 讨论，GPT-6.2-Sol 记录。
-3. 告诉主持人你的问题、材料和限制。核对计划与「开题材料」，确认后开始。可以随时点名、引用消息，或请主持人调整研讨名称。
-4. 右侧查看统计和按议题折叠的会议纪要。点序号回到发言开头。点发言旁的星芒查看当时的「思考过程」，包括公开摘要、任务进度、耗时与用量。「侧边对话」单独提问，「议程」查看当前议题与分工。报告生成后，点顶部「完整报告」在中间对话区阅读，可按目录跳转、用 ⌘F 查找正文。点「返回对话」或按 Esc 切回。支持导出 Markdown。
+如果 Codex 没有操作 Mac 窗口的权限，它仍可完成本机检查、下载和校验，再按下文引导你点击。浏览器授权和密钥输入由本人完成，**请勿把密钥发给 Codex**。
 
-## 账号与数据
+## 1. 检查并安装
 
-- **Codex** 使用 ChatGPT.app 随附的 CLI 和应用独立的登录目录。**Gemini** 需要本机已安装 [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli)（`agy`）。Trio 不安装该客户端。检查连接不会发起模型对话。
-- **DeepSeek** 提供[开放平台](https://platform.deepseek.com/api_keys)登录入口，通过 API Key 调用。**自定义 API** 支持 OpenAI 兼容的 Chat Completions，可填写名称、基础 URL、模型 ID 和密钥。密钥单独保存在本机 `~/Library/Application Support/Trio/config.json`（明文），重启和更新后沿用。请勿分享这个文件。旧版用户需在新版首次输入一次。
-- 对应消息会发给所选服务，可能产生费用。只有信任服务时才选择它。API 成员只接收分配给本场角色的对话材料，无本地搜索、命令或跨会话历史工具。
-- 本地数据库保存在 `~/Library/Application Support/Tongzhuo/`。旧独立版沿用 `Tongzhuo-Preview/`，两个库不会自动合并。请勿分享本机数据目录、凭据或草稿。
+先看「关于本机」里的芯片与系统版本。已有 Trio 或同桌的用户请先看下方的「更新与数据」，避免装到另一个讨论库。
+
+1. 首次安装下载 [普通包](https://github.com/ustcchy/Deskmate/releases/latest/download/Deskmate-macOS-arm64.zip)，文件名是 `Deskmate-macOS-arm64.zip`。无需克隆源码、运行仓库里的安装脚本、配置 MCP 或安装开发工具。
+2. 将 ZIP 的 SHA-256 与[同一版本发行说明](https://github.com/ustcchy/Deskmate/releases/latest)末尾的值核对。解压后检查应用签名和版本。校验失败时停止安装。
+3. 把 **Trio.app** 拖进「应用程序」再打开。也可放在个人的 `~/Applications/`。遇到同名应用先核对已有版本，保留原文件。
+4. Trio 使用本机签名，未经 Apple 公证。若首次打开提示无法验证开发者，确认来源可信后由本人按 [Apple 的说明](https://support.apple.com/zh-cn/102445)操作。不要关闭系统安全检查。
+
+<details>
+<summary>给 Codex 的只读检查命令（可展开）</summary>
+
+在 Mac 本机运行。第一项输出 `1` 或 `arm64` 表示支持 Apple 芯片版本。若命令受限或终端使用 Rosetta 转译，请看「关于本机」中的芯片。缺少某个客户端只影响对应服务。
+
+```sh
+/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || /usr/bin/uname -m
+/usr/bin/sw_vers -productVersion
+/bin/df -h "$HOME"
+cli="/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+if test -x "$cli"; then echo "找到 Trio 使用的 Codex"; else echo "请检查 ChatGPT.app"; fi
+if command -v agy >/dev/null || test -x "$HOME/.local/bin/agy"; then echo "找到 agy 候选，仍需在 Trio 检查连接"; else echo "可手选 agy 或先用两个 Codex"; fi
+```
+
+在下载和解压所在目录运行以下命令。普通版的应用标识应为 `local.tongzhuo.Desk`，版本应与发行标签去掉开头的 `v` 后一致。签名检查用于校验包的完整性。
+
+```sh
+/usr/bin/shasum -a 256 Deskmate-macOS-arm64.zip
+/usr/bin/codesign --verify --deep --strict --verbose=2 Trio.app
+/usr/bin/plutil -extract CFBundleIdentifier raw -o - Trio.app/Contents/Info.plist
+/usr/bin/plutil -extract CFBundleShortVersionString raw -o - Trio.app/Contents/Info.plist
+```
+
+</details>
+
+## 2. 接入要用的服务
+
+打开左下角 **设置 → 模型与连接**。只配置实际使用的服务，窗口较窄时用右上角箭头横向查看。已有登录先点「检查连接」。
+
+| 服务 | 准备与配置 | 检查方式 |
+| --- | --- | --- |
+| **Codex** | 将 [ChatGPT 桌面版](https://chatgpt.com/download/)放在 `/Applications/ChatGPT.app`。Trio 使用它附带的 Codex CLI 和独立登录目录。点「登录」，在浏览器授权后返回 Trio。 | 点「检查连接」验证登录与账户额度，成功显示「登录验证通过」。 |
+| **Gemini** | 需要本机已有 [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) 的 `agy`。常见位置为 `~/.local/bin/agy`。找不到时点「选择 agy」，选 Google 签名的可执行文件，再点「登录」完成授权。 | 「检查连接」验证 Antigravity 登录状态。Trio 不会自动安装它，单独的 `gemini` 命令不能代替 `agy`。 |
+| **DeepSeek** | 点「登录开放平台」，在[官方控制台](https://platform.deepseek.com/api_keys)创建密钥。回到 Trio 点「设置 API Key → 粘贴 → 保存密钥」。登录网页后仍需保存密钥。 | 「检查连接」查询模型列表并检查 `deepseek-flash`。在「通用」中可选 `deepseek-flash` 或 `deepseek-v4-pro`。[官方文档](https://api-docs.deepseek.com/zh-cn/) |
+| **自定义 API** | 选择兼容 OpenAI Chat Completions 的服务，填写名称、模型 ID 和基础地址。按需点「设置 API Key」，密钥按地址保存。 | 「检查连接」查询 `/models` 并查找填写的模型 ID。成功显示「连接正常，已找到模型」。 |
+
+**自定义 API 示例**　假设服务商给出的生成地址是 `https://example.com/v1/chat/completions`，基础地址就填 `https://example.com/v1`。换成你的真实地址和模型 ID，不要在地址里放密钥。远程地址要求 HTTPS，本机回环地址也可用 HTTP。服务必须直接响应，Trio 会拒绝重定向。
+
+「密钥已保存」表示密钥已写入本机，重启和更新后沿用。其他字段要点「保存设置」。连接检查不发送研讨内容，也不会请求模型生成答案。部分兼容服务只提供 `/chat/completions`，这种情况下模型列表检查可能失败。实际研讨会向对应服务发送材料并消耗额度。
+
+## 3. 选好四个角色
+
+回到 **设置 → 通用**，为每个角色选择 Agent、模型和思考强度。一个账号可以承担多个角色，各角色使用独立会话。按实际可用服务选一行。
+
+| 手头的服务 | 主持人 | 第一位讨论者 | 第二位讨论者 | 记录员 |
+| --- | --- | --- | --- | --- |
+| 只有 Codex | Codex | Codex A | Codex B | Codex |
+| Codex 和 Gemini（默认） | Codex | Codex | Gemini | Codex |
+| Codex 和 DeepSeek | Codex | Codex | DeepSeek | Codex |
+| 只有 Gemini | Gemini | Gemini A | Gemini B | Gemini |
+| 只有 DeepSeek | DeepSeek | DeepSeek A | DeepSeek B | DeepSeek |
+| 只有兼容 API | 自定义 API | 自定义 API | 自定义 API | 自定义 API |
+
+- **只有 Codex** 时，把默认的 Gemini 那一栏改成 Codex 即可。两位都选 Codex 后，界面会自动区分 A、B。记录员可选 GPT-6.2-Sol 低思考强度，如列表中没有就选账户可用的模型。
+- **使用自定义 API** 时，先填好名称、模型 ID 和基础地址并保存，再回到「通用」选择你填的名称。API 的思考强度由服务端决定。
+- **分工**可在「模型与连接」里调整默认能力。Codex 和 Gemini 都能参与文献调研，主持人参考专长灵活安排。自定义 API 的默认能力可以留空。
+- **权限**按需选择「联网搜索」。首次体验建议关闭「记忆与历史」「实验时执行命令」和「允许主持人派发实验」，显卡范围留空。API 成员没有本机历史、搜索或命令工具，记录员仅整理公开发言。
+- 点 **保存设置 → 新建研讨**。已建的研讨保留原配置。首次发言前可点「选择成员与分工」单独调整这一场。
+
+## 4. 确认配置并开始
+
+**不调用模型的验收**　重新打开「设置」核对选择是否保留，逐一检查用到的服务。新建研讨后在右侧「统计」核对四个角色和模型，停在输入框为空的界面。连接通过只说明对应检查成功，尚未验证真实生成。
+
+想试跑时，可亲自把下面这段发给主持人。发送即会调用主持人，核对开题材料后点「确认并开始」才会派工。
+
+> 只根据以下数据，比较两个窗口的午餐等待时间。甲最近三次是 4、5、6 分钟，乙是 2、4、12 分钟。请两位成员分别比较均值和波动，互相核对一次，再用三句话给出建议。不联网、不查历史、不执行命令。
+
+甲平均 5 分钟，乙平均 6 分钟。点「会议纪要」中的序号可回到对应发言开头。点发言旁的星芒可查看公开摘要与进度。结束后点「完整报告」阅读，按 ⌘F 搜索，按 Esc 返回。报告支持导出 Markdown。更多操作见[主持人研讨指南](docs/主持人研讨.md)。
+
+## 常见问题
+
+| 现象 | 建议 |
+| --- | --- |
+| 终端里能运行 Codex，Trio 仍提示「未找到客户端」 | 用上面的命令核对 ChatGPT.app 内置 CLI 的完整路径。只在 PATH 中安装独立 CLI 无法满足当前版本的要求。 |
+| Codex 提示 401 或需要重新登录 | 在 Trio 内重新登录再检查连接。不要复制其他客户端的登录文件。 |
+| Gemini 提示「未找到 agy」或「连接中断」 | 核对所选文件和签名，检查系统网络与代理，再检查连接。暂时不可用时可先改为两个 Codex。 |
+| API 提示模型不存在或密钥无效 | 核对模型 ID、基础地址、账户权限和余额。改变地址后检查该地址是否已保存密钥。 |
+| 保存后这一场仍是旧成员 | 设置影响新研讨。新建一场，或在首次发言前调整「选择成员与分工」。 |
+
+## 更新与数据
+
+- 点左下角「更新」查看 [GitHub 正式版](https://github.com/ustcchy/Deskmate/releases)。4.3 起确认后下载已编译的应用并校验、重启。4.1 和 4.2 的更新器仍需本机编译一次，也可手动下载对应版本。
+- 新安装更新后通常位于 `~/Applications/Trio/`，旧快捷方式可能仍指向旧副本。原独立版请在应用内更新或选 [Local 包](https://github.com/ustcchy/Deskmate/releases/latest/download/Deskmate-Local-macOS-arm64.zip)。普通版讨论库位于 `~/Library/Application Support/Tongzhuo/`，独立版使用同级的 `Tongzhuo-Preview/`，两个库不会自动合并。
+- 两个版本共用 `~/Library/Application Support/Trio/config.json`，API 密钥在本机**明文保存**。请勿上传或分享密钥文件、讨论库和登录目录。4.3.2 及更早版本的钥匙串条目不会自动迁移，升级后需要在应用里重新保存一次。
 
 ## 开发
 

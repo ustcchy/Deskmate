@@ -554,7 +554,7 @@ dialog.m-config{width:min(970px,96vw)}
 .m-agent-card .m-muted{margin:5px 0;line-height:1.6;min-height:3.2em}
 .m-agent-card .field{margin:13px 0 0;min-width:0}
 .m-agent-card .field :is(input,textarea){font-size:13px;width:100%;min-height:32px;padding:7px 9px;background:var(--paper)}
-.m-agent-card .field textarea{height:88px;resize:vertical;line-height:1.6;background:var(--sub);border-color:var(--line)}
+.m-agent-card .field textarea{height:8em;resize:vertical;line-height:1.6;background:var(--sub);border-color:var(--line)}
 .m-agent-card .field textarea:focus{background:var(--paper)}
 .m-agent-card .field label{margin:0 0 6px;font-size:12px;line-height:1.2;color:var(--dim);font-weight:500}
 .m-connection-fields{display:grid;grid-template-columns:1fr 1fr;gap:0 8px}

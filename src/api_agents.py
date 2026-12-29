@@ -12,11 +12,17 @@ NATIVE=('codex','gemini')
 API=('deepseek','custom')
 NAMES=dict(codex='Codex',gemini='Gemini',deepseek='DeepSeek',custom='API')
 DEEPSEEK='https://api.deepseek.com'
-PREVIOUS_DEFAULTS=dict(codex='实现、实验设计与复现',gemini='资料调研、寻找反例与独立核验',
-              deepseek='分析推理、检查假设与论证',custom='独立分析与核验')
-DEFAULTS=dict(codex='严谨拆解问题，设计对照实验，编写和调试代码，复现并核验结果',
-              gemini='调研文献，跨领域联想，跳出已有框架提出新假设和替代方案',
-              deepseek='独立审查论证，识别隐含前提，寻找反例，指出证据缺口',
+# Indexed by the revision saved in global preferences. Only list changed defaults.
+SPECIALTY_HISTORY=(
+    dict(codex='实现、实验设计与复现',gemini='资料调研、寻找反例与独立核验',
+         deepseek='分析推理、检查假设与论证',custom='独立分析与核验'),
+    dict(codex='严谨拆解问题，设计对照实验，编写和调试代码，复现并核验结果',
+         gemini='调研文献，跨领域联想，跳出已有框架提出新假设和替代方案',
+         deepseek='独立审查论证，识别隐含前提，寻找反例，指出证据缺口'),
+)
+DEFAULTS=dict(codex='系统调研文献与技术资料，严谨分析问题，核查证据与数据，擅长实验设计、代码实现、调试和结果复现。',
+              gemini='广泛调研文献与前沿动态，擅长跨领域联想、发散思考，发现潜在联系，提出创新假设和替代方案。',
+              deepseek='擅长逻辑推演、数学分析与独立审查，识别隐含假设，寻找反例，发现论证漏洞和证据缺口。',
               custom='')
 
 

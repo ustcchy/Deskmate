@@ -143,11 +143,12 @@ class Trio(unittest.TestCase):
 
     def test_new_specialties_upgrade_preferences_only(self):
         config=self.view()['config']
-        for key in ('codex','gemini','deepseek','custom'):
-            config['agents'][key]['specialty']=api_agents.PREVIOUS_DEFAULTS[key]
+        previous=api_agents.SPECIALTY_HISTORY[0]
+        for key,description in previous.items():
+            config['agents'][key]['specialty']=description
         config['agents']['codex']['specialty']='我指定的能力'
         config['people']['a']['specialty']='我指定的能力'
-        config['people']['b']['specialty']=api_agents.PREVIOUS_DEFAULTS['gemini']
+        config['people']['b']['specialty']=previous['gemini']
         with self.st.db(True) as db:
             db.execute('UPDATE seminar_preferences SET config=?',(json.dumps(config),))
             db.execute('UPDATE seminars SET config=? WHERE room=?',(json.dumps(config),self.rid))
@@ -158,9 +159,44 @@ class Trio(unittest.TestCase):
         self.assertIn('跨领域',newer['people']['b']['specialty'])
         self.assertIn('反例',newer['agents']['deepseek']['specialty'])
         self.assertEqual(newer['agents']['custom']['specialty'],'')
-        newer['agents']['custom']['specialty']=api_agents.PREVIOUS_DEFAULTS['custom']
+        newer['agents']['custom']['specialty']=previous['custom']
         self.op('defaults',config=newer)
         self.assertEqual(self.st.snapshot(self.s.create())['seminar']['config'],newer)
+
+    def test_44_inherited_specialties_and_explicit_overrides(self):
+        config=self.view()['config']
+        previous=api_agents.SPECIALTY_HISTORY[1]
+        for key,description in previous.items():
+            config['agents'][key]['specialty']=description
+        config['people']['a'].update(specialty=previous['codex'],search=False)
+        config['people']['b']['specialty']='我指定的本场专长'
+        config['agents']['custom']['specialty']=api_agents.SPECIALTY_HISTORY[0]['custom']
+        with self.st.db(True) as db:
+            db.execute('UPDATE seminar_preferences SET config=?',(json.dumps(dict(config,_abilityRevision=1)),))
+            db.execute('UPDATE seminars SET config=? WHERE room=?',(json.dumps(config),self.rid))
+        newer=self.st.snapshot(self.s.create())['seminar']['config']
+        self.assertEqual(self.view()['config'],config)
+        for key in previous:
+            config['agents'][key]['specialty']=api_agents.DEFAULTS[key]
+        config['people']['a']['specialty']=api_agents.DEFAULTS['codex']
+        self.assertEqual(newer,config)
+        # Re-entering the old text in the new app counts as an explicit choice.
+        newer['agents']['codex']['specialty']=newer['people']['a']['specialty']=previous['codex']
+        self.op('defaults',config=newer)
+        self.assertEqual(self.st.snapshot(self.s.create())['seminar']['config'],newer)
+
+    def test_independent_research_guidance_in_planning_and_discussion(self):
+        self.op('send',body='安排文献核查')
+        chair=self.reply('chair',dict(action='plan',message='计划',plan=fixtures.PLAN))
+        self.op('start',revision=1)
+        self.reply('a','初稿一')
+        self.reply('b','初稿二')
+        for job in (chair,self.get('chair')):
+            text=prompt(job)
+            self.assertIn('鼓励两位讨论者独立思考、调研',text)
+            self.assertIn('各自核对原始来源',text)
+            self.assertIn('未获联网授权',text)
+        self.assertNotIn('各自核对原始来源',prompt(self.get('scribe')))
 
     def test_chair_sees_default_strengths_and_custom_can_be_blank(self):
         self.op('send',body='安排验证')

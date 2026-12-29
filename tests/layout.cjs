@@ -371,6 +371,7 @@ async function main(){
     await $('#m-intro h1').waitFor();
     await click('[data-action=m-settings]');
     assert.equal(await $('#dialog-title').textContent(),'设置');
+    for(const role of ['a','b'])assert.match(await $('#m-default-'+role).textContent(),/调研文献/);
     await snap('trio-general');
     assert.deepEqual(await page.locator('[data-page-link]').allTextContents(),['通用','模型与连接']);
     const general=await $('[data-page-link=general]').boundingBox(), agents=await $('[data-page-link=agents]').boundingBox();
@@ -380,11 +381,12 @@ async function main(){
     const cards=await page.locator('.m-agent-card').evaluateAll(items=>items.map(el=>el.getBoundingClientRect().toJSON()));
     assert(cards[0].left>agents.x+agents.width&&cards.every((c,i)=>c.top===cards[0].top&&(!i||c.left>cards[i-1].right)));
     assert(cards[3].right<=(await $('.m-form-scroll').boundingBox()).x+(await $('.m-form-scroll').boundingBox()).width);
-    assert.match(await $('#m-cap-codex').inputValue(),/对照实验.*代码/);
-    assert.match(await $('#m-cap-gemini').inputValue(),/跨领域.*新假设/);
-    assert.match(await $('#m-cap-deepseek').inputValue(),/反例/);
+    assert.match(await $('#m-cap-codex').inputValue(),/系统调研文献.*核查证据.*实验设计.*代码/);
+    assert.match(await $('#m-cap-gemini').inputValue(),/广泛调研文献.*跨领域.*创新假设/);
+    assert.match(await $('#m-cap-deepseek').inputValue(),/逻辑推演.*数学分析.*反例.*证据缺口/);
     assert.equal(await $('#m-cap-custom').inputValue(),'');
-    assert(await page.locator('.m-agent-card textarea').evaluateAll(items=>items.every(el=>el.scrollHeight<=el.clientHeight+1)));
+    const abilitiesFit=()=>page.locator('.m-agent-card textarea').evaluateAll(items=>items.every(el=>el.scrollHeight<=el.clientHeight+1));
+    assert(await abilitiesFit(),'full default abilities fit on desktop');
     const deepKey='#m-agent-deepseek [data-action=m-api-key]';
     const waitKey=(provider,state)=>page.waitForFunction(([provider,state])=>
       document.getElementById('m-key-'+provider)?.dataset.state===state,[provider,state]);
@@ -405,6 +407,7 @@ async function main(){
     nextKeyAction='removed';await click(deepKey);await waitKey('deepseek','missing');
     nextKeyAction='saved';await click(deepKey);await waitKey('deepseek','saved');
     await resize(390,720);await snap('trio-agents-narrow');
+    assert(await abilitiesFit(),'full default abilities fit on narrow screens');
     assert(await $('.m-agent-grid').evaluate(el=>el.scrollWidth>el.clientWidth));
     await click('[aria-label="向右查看模型"]');
     await page.waitForFunction(()=>document.querySelector('.m-agent-grid').scrollLeft>0);
