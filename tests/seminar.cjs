@@ -145,7 +145,7 @@ module.exports=async({page,$,click,wait,snap,resize,native,pageErrors,external,u
  assert.equal(await page.locator('.m-note').count(),4,'identical points grouped within this topic by author');
  assert.equal(await page.locator('.m-note [data-seq]').count(),8,'all original comments remain accessible');
  assert.doesNotMatch(await $('#m-minutes').innerText(),/议题 1：/);
- assert.match(await $('#m-title').innerText(),/配对样本与重复测量/);
+ assert.equal(await $('#m-title').innerText(),'配对样本误差');
  assert(await firstPost.evaluate(el=>el.isConnected),'existing posts are kept as new notes and replies arrive');
  assert(!await $('#m-compose .send-hint').isVisible(),'closed drafts have no send hint');
  await check();await snap('meeting-minutes');

@@ -9,7 +9,7 @@ import api_agents as api
 from store import DeskError, clean, code, flagged, get_room, now, title_str, MAX_BODY, history_scope, provider
 from seminar_protocol import (ROLES, SPEAKERS, WRITERS, labels, REFERENCE, addresses, unquoted,
                               config_patch, default_config, dumps, live_plan, minute, next_stage, parse_object,
-                              plan_patch, profile, stage_actions, TOPIC_ERROR, LEGACY_TOPIC_ERROR)
+                              plan_patch, profile, short_title, stage_actions, TOPIC_ERROR, LEGACY_TOPIC_ERROR)
 
 # turns, attempts, turn_mentions and session_history are shared with the client runner.
 # A public message is the only queue entry the recorder needs. At most one is claimed ahead.
@@ -46,6 +46,10 @@ FIELDS=('state','prior','started','revision','recorded','heard','report',*JSON_F
 def topic(m):
     p=m['plan']
     return p['agenda'][p['index']-1] if p else '筹备'
+
+
+def provisional_title(body):
+    return title_str(' '.join(body.split())[:38])
 
 
 def stamp():
@@ -325,7 +329,7 @@ class Seminar:
             if m['state']=='ready':
                 m['state']='planning'
             if room['title']=='新研讨' and not db.execute('SELECT 1 FROM messages WHERE room=?',(rid,)).fetchone():
-                db.execute('UPDATE rooms SET title=? WHERE id=?',(title_str(' '.join(body.split())[:38]),rid))
+                db.execute('UPDATE rooms SET title=? WHERE id=?',(provisional_title(body),rid))
             mid=self.post(db,m,'me',body,nonce=nonce,refs=refs)
             self.save(db,m)
             return mid
@@ -362,9 +366,16 @@ class Seminar:
     def start(self,rid,revision):
         with self.store.db(True) as db:
             m=current(db,rid)
+            room=get_room(db,rid)
             if (m['state']!='ready' or type(revision) is not int or revision!=m['revision']
-                    or self._active(db,rid,'chair') or get_room(db,rid)['archived']):
+                    or self._active(db,rid,'chair') or room['archived']):
                 raise DeskError('计划已变动或仍在调整，请核对最新安排。')
+            # Replace only the generated placeholder, including plans saved by older versions.
+            first=db.execute("""SELECT body FROM messages WHERE room=? AND status='brief' AND sender='me'
+                                ORDER BY id LIMIT 1""",(rid,)).fetchone()
+            candidate=m['alerts'].pop('pending_title',None)
+            if first and room['title']==provisional_title(first['body']):
+                db.execute('UPDATE rooms SET title=? WHERE id=?',(short_title(candidate,m['plan']),rid))
             m.update(state='live',started=now(),config=m['proposed'] or m['config'],proposed=None)
             self._drafts(db,m,'计划已经确认，开始独立调研。')
             self.save(db,m)
@@ -433,7 +444,7 @@ class Seminar:
             if not schedule.get('awaiting_decision'):
                 self._dispatch(db,m,message)
 
-    def _chair(self,db,m,t,body):
+    def _chair(self,db,m,t,body,original_title):
         rid=m['room']
         result=parse_object(body)
         action=result.get('action')
@@ -447,7 +458,10 @@ class Seminar:
             raise DeskError('主持人输出疑似包含密钥，已拦下。')
         if m['state'] in ('planning','ready'):
             if action=='plan':
-                m['plan']=plan_patch(m['plan'],result.get('plan'))
+                patch=result.get('plan')
+                nested=patch.pop('title',None) if isinstance(patch,dict) else None
+                m['plan']=plan_patch(m['plan'],patch)
+                m['alerts']['pending_title']=short_title(result.get('title',nested),m['plan'])
                 m['proposed']=config_patch(m['proposed'] or m['config'],result.get('config',{}),self.catalog(),True)
                 # Further user input may already be waiting for the next turn.
                 m['state']='planning' if self._undelivered(db,t) else 'ready'
@@ -458,8 +472,12 @@ class Seminar:
         if self._undelivered(db,t):
             # Nothing proposed against an outdated request may change the agenda or close the room.
             return None if action=='wait' else self.post(db,m,'system','主持人有待送达的补充，暂缓执行本次安排。')
-        if 'title' in result:
-            db.execute('UPDATE rooms SET title=? WHERE id=?',(title_str(result['title']),rid))
+        # Drafts and timer reminders cannot rename the room. A manual edit made while
+        # the chair was answering also takes precedence over the pending answer.
+        if 'title' in result and db.execute("""SELECT 1 FROM messages WHERE room=? AND sender='me'
+                AND (id=? OR id IN (SELECT message FROM turn_mentions WHERE turn=?))""",
+                (rid,t['origin'],t['id'])).fetchone():
+            db.execute('UPDATE rooms SET title=? WHERE id=? AND title=?',(title_str(result['title']),rid,original_title))
         if action=='permissions':
             change=config_patch(m['config'],result.get('config'),self.catalog(),True)
             if any(profile(change['people'][w])!=profile(m['config']['people'][w]) for w in ROLES):
@@ -590,7 +608,7 @@ class Seminar:
         elif who=='chair':
             # Close the turn before a read request can enqueue its own continuation.
             self._done(db,t)
-            answer=self._chair(db,m,t,body)
+            answer=self._chair(db,m,t,body,job['context']['title'])
             db.execute('UPDATE turns SET answer=? WHERE id=?',(answer,t['id']))
             m['heard']=max(m['heard'],task['through_note'])
             self._supplements(db,m,t)

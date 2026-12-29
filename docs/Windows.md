@@ -1,4 +1,4 @@
-# Trio 5.0.1 · Windows x64
+# Trio 5.0.2 · Windows x64
 
 ## 打开应用
 
@@ -7,7 +7,7 @@
 
     Get-FileHash .\Trio-Windows-x64.zip -Algorithm SHA256
 
-3. 右键 ZIP 选「全部解压」，放进当前用户可写的本机目录。打开「Trio 5.0.1」中的 Trio.exe。请保留旁边的 DLL、app 和 python 文件夹。需要快捷方式时，右键 Trio.exe，选择「发送到 → 桌面快捷方式」。
+3. 右键 ZIP 选「全部解压」，放进当前用户可写的本机目录。打开「Trio 5.0.2」中的 Trio.exe。请保留旁边的 DLL、app 和 python 文件夹。需要快捷方式时，右键 Trio.exe，选择「发送到 → 桌面快捷方式」。
 4. Windows 包尚无发布者代码签名。遇到系统警告，先检查来源和摘要。无需管理员权限，不要关闭系统保护。
 
 微软官方下载页

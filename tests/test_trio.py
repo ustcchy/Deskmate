@@ -130,16 +130,67 @@ class Trio(unittest.TestCase):
         self.assertEqual(self.get('a')['kind'],'draft')
         self.assertEqual(self.get('b')['kind'],'draft')
 
-    def test_chair_changes_title_only_after_start(self):
+    def room_title(self):
+        return next(r['title'] for r in self.snapshot()['rooms'] if r['id']==self.rid)
+
+    def test_chair_names_room_on_confirmation_before_drafts(self):
         self.op('send',body='求助')
-        self.reply('chair',dict(action='plan',plan=fixtures.PLAN,title='过早',message='计划'))
-        self.assertEqual(next(r['title'] for r in self.snapshot()['rooms'] if r['id']==self.rid),'求助')
-        self.op('start',revision=1)
+        planning=self.reply('chair',dict(action='plan',plan=fixtures.PLAN,title='测量误差',message='计划'))
+        self.assertIn('4～8 个字',prompt(planning))
+        self.assertEqual(self.room_title(),'求助')
+        drafts=self.s._drafts
+        def before_dispatch(db,m,*args):
+            self.assertEqual(db.execute('SELECT title FROM rooms WHERE id=?',(self.rid,)).fetchone()[0],'测量误差')
+            return drafts(db,m,*args)
+        with patch.object(self.s,'_drafts',side_effect=before_dispatch):
+            self.op('start',revision=1)
+        self.assertEqual(self.room_title(),'测量误差')
+        self.assertNotIn('pending_title',self.view()['alerts'])
+        self.assertFalse(self.st.claim('chair'))
+        self.assertEqual([m['seq'] for m in self.snapshot()['messages'] if m['seq']],[1])
         self.reply('a','初稿')
         self.reply('b','核验')
-        self.reply('chair',dict(action='discuss',message='继续',order=['b','a'],title='实验与误差分析'))
-        self.assertEqual(next(r['title'] for r in self.snapshot()['rooms'] if r['id']==self.rid),'实验与误差分析')
+        self.reply('chair',dict(action='discuss',message='继续',order=['b','a'],title='擅自更改'))
+        self.assertEqual(self.room_title(),'测量误差')
         self.assertTrue(self.snapshot()['messages'][-1]['body'].startswith('@Gemini'))
+
+    def test_title_follows_last_confirmed_revision(self):
+        self.op('send',body='请核实')
+        self.reply('chair',dict(action='plan',plan=fixtures.PLAN,title='旧计划名',message='初版'))
+        self.op('send',body='改一下范围')
+        self.reply('chair',dict(action='plan',plan=dict(title='「误差来源」'),message='修改后'))
+        with self.assertRaises(DeskError):
+            self.op('start',revision=1)
+        self.assertEqual(self.room_title(),'请核实')
+        self.op('start',revision=2)
+        self.assertEqual(self.room_title(),'误差来源')
+
+    def test_manual_title_and_explicit_rename_take_precedence(self):
+        self.plan()
+        self.st.control(self.rid,'rename','我选的项目名')
+        self.op('start',revision=1)
+        self.assertEqual(self.room_title(),'我选的项目名')
+        self.reply('a','初稿')
+        self.reply('b','核验')
+        self.op('send',body='请改名为实验与误差分析')
+        self.reply('chair',dict(action='wait',message='已更新名称',title='实验与误差分析'))
+        self.assertEqual(self.room_title(),'实验与误差分析')
+        self.op('send',body='再修改名称')
+        job=self.get('chair')
+        self.st.control(self.rid,'rename','最终名称')
+        self.done(job,dict(action='wait',message='收到',title='过时的名称'))
+        self.assertEqual(self.room_title(),'最终名称')
+
+    def test_short_title_fallback_for_missing_or_unusable_suggestions(self):
+        for title in (None,[], '  ', '主题关键词', '试验\x00标题','关于如何评估两种测量方法的重复性与准确性'):
+            with self.subTest(title=title):
+                self.rid=self.s.create()
+                self.op('send',body='请帮我看看')
+                self.reply('chair',dict(action='plan',plan=fixtures.PLAN,title=title,message='计划'))
+                self.op('start',revision=1)
+                self.assertIn('测量',self.room_title())
+                self.assertLessEqual(len(self.room_title()),8)
+                self.assertEqual(self.get('a')['kind'],'draft')
 
     def test_new_specialties_upgrade_preferences_only(self):
         config=self.view()['config']

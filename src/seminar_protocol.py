@@ -133,6 +133,23 @@ def profile(member):
     return {k:member[k] for k in ('provider','model','effort','name')}
 
 
+def short_title(suggestion,plan):
+    """An optional label must never prevent the confirmed plan from starting."""
+    for text in (suggestion,plan['goal'],plan['agenda'][plan['index']-1]):
+        if not isinstance(text,str) or flagged(text):
+            continue
+        text=' '.join(text.split()).strip(' *#`“”"「」《》。，：！？!?')
+        if len(text)>8:
+            text=re.sub(r'^(?:请|帮我|我们|关于|如何|研究|讨论|分析|探讨|评估|比较|一下|\s)+','',text)
+        text=text[:8].rstrip(' ，、。：-')
+        if len(text)>=2 and text not in ('新研讨','研讨会','研究主题','主题关键词','研讨标题','简短标题'):
+            try:
+                return clean(text,8,'研讨名称')
+            except DeskError:
+                continue
+    return '专题研讨'
+
+
 def plan_patch(base,patch):
     plan=dict(goal='',agenda=[],index=1,assignments={},limits='',min_minutes=0,max_minutes=0,
               quota={},open='',findings='',materials='')
@@ -264,8 +281,10 @@ def instructions(job,tools):
                      '把已授权讨论者能检索的公开资料列入任务，无需用户提前找好。确认前只用已生效的权限。'
                      '将必要背景提炼进待用户确认的开题材料，勿复制私聊、标识符或旧授权。缺权限或材料时说明具体缺口。必要时 {"action":"wait","message":"一个澄清问题"}。'
                      'agenda 只列需要分别独立调研的研究问题。同一题的初稿、讨论轮次和总结要求写入 limits，不要拆成多个议题。'
+                     '每次提交或修订计划都要用顶层 title 拟一个便于搜索的短名称，4～8 个字，保留研究对象和核心问题。'
+                     '不用“研讨”“分析”等空泛前后缀，不带称呼、编号、引号或私密信息。只在用户确认开会时生效。'
                      '条件足够时给出主要安排，等用户在界面确认，不能自行开会。格式为 '
-                     '{"action":"plan","message":"概括计划和权限，请确认","plan":{"goal":"目标","materials":"完整的公开题面、原始数据和必要条件","agenda":["议题"],'
+                     '{"action":"plan","title":"主题关键词","message":"概括计划和权限，请确认","plan":{"goal":"目标","materials":"完整的公开题面、原始数据和必要条件","agenda":["议题"],'
                      '"index":1,"assignments":{"a":"本题 A 任务","b":"本题 B 任务"},"limits":"含议题数、用时与截止条件",'
                      '"min_minutes":0,"max_minutes":0,"quota":{"codex:300":10}}}。时间为自开会算起的分钟；未设用 0。'
                      'quota 为账户剩余百分比的提醒线，键为 codex 或 gemini 加 :any、:300、:1440 或 :10080，未设用 {}。'
@@ -275,7 +294,7 @@ def instructions(job,tools):
                      '可调 a/b 型号、专长、搜索、命令及本人所属模型记忆。执行实验必须同时得到 experiments 和对应讨论者的 commands 授权，显卡还需明确 gpu 范围。'
                      '未指定项沿用当前配置。主持人、记录员不可换型号，记录员无工具。')
         else:
-            prompt+=('开会后可按用户要求或明确的研究主题，在任一正常动作中附加顶层字段 title 给研讨改名，限 56 字。避免反复修改。'
+            prompt+=('开会时研讨已命名。仅当用户明确要求改名时才附加顶层字段 title，优先采用指定名称，限 56 字。'
                      '开会后模型和人员固定。用户要求变更记忆、搜索、实验或显卡权限时，单独输出 '
                      '{"action":"permissions","message":"本次希望变更的范围和原因","config":{"experiments":true,"people":{"a":{"commands":true}}}}。'
                      '确认前只能沿用原授权。可附 plan 局部更新 assignments、findings、open、'

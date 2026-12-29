@@ -1,22 +1,22 @@
 {
-  "version": "5.0.1",
-  "inputs": "670cd4679d2cbaff65138e4f510f7a99235bf7f1ea014acdeea2127254d49e62",
+  "version": "5.0.2",
+  "inputs": "e58032ede88daf926b9cccaec59fb637e32ee64134d91cfd57fe74264963aa73",
   "assets": {
     "Trio-macOS-arm64.dmg": {
-      "size": 12835024,
-      "sha256": "18125e33adfa897a899787957d3bf8cc08c79b9a0b0b6fcbb5ff09178c08b893"
+      "size": 12836568,
+      "sha256": "201668b3121f6e10d59413a51188b78aa69be5579aab49cd78c284d8d1afaaf9"
     },
     "Trio-Local-macOS-arm64.dmg": {
-      "size": 12835566,
-      "sha256": "c9c025242f7327b06d39e0c65d252a0c71f4c8c270a91af9e19471a81d2c4044"
+      "size": 12836423,
+      "sha256": "9f2fac90a7ebafc7b34691d7e04b47629b0db974fa8584594ed8efda5dce0fb7"
     },
     "Trio-macOS-arm64.zip": {
-      "size": 11132083,
-      "sha256": "5798d7127e235a2d57db9fd4ce14877e35242d77aad6407a1125a6aacad4c1cc"
+      "size": 11132925,
+      "sha256": "01242c21325f1c9d1163541ca151a80a84d28e01392c53a6a87f631e29fff99d"
     },
     "Trio-Local-macOS-arm64.zip": {
-      "size": 11132084,
-      "sha256": "418fb1b831bd86688b2e865a5840baacc8d97a57365cee204f2f6ea64bb6fd1f"
+      "size": 11132927,
+      "sha256": "5f9aa3e0c92f484279aec3ea213ec98f0a19f270d2fc3696adf74e9420e860fb"
     }
   }
 }
