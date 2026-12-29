@@ -11,7 +11,7 @@ const out=path.join(cwd,'.build',appVersion,'shots');
 fs.mkdirSync(out,{recursive:true});
 const file=(name)=>path.join(out,name+'.png');
 const desk=path.join(cwd,'src/desk.py');
-let browser,root,loc,geminiCheck=null;const pageErrors=[],external=[];
+let browser,root,loc,geminiCheck=null,updateReplies=[];const pageErrors=[],external=[];
 let bridge,responseQueue=[],exportsSeen=[],copiesSeen=[],updatesSeen=[],refsSeen=[];
 async function fixtureReady(){
   root=fs.mkdtempSync(path.join(cwd,'.build/web-'));
@@ -25,9 +25,12 @@ async function native(data){
     return {ok:true};
   }
   if(data.app_ref)refsSeen.push(data.app_ref);
-  if(data.action==='update'){
+  if(['update_check','update_install','update_status','update'].includes(data.action)){
     updatesSeen.push(data);
-    return data.drafts?{error:'有未发送的群聊或侧边草稿。'}:{updating:false,version:appVersion};
+    if(data.drafts)return {error:'有未发送的群聊或侧边草稿。'};
+    if(updateReplies.length)return updateReplies.shift();
+    assert.equal(data.action,'update_check');
+    return {state:'current',version:appVersion};
   }
   if(data.action==='quit'||data.action==='app-ready')return {ok:true};
   if(data.action==='deepseek'){
@@ -324,11 +327,33 @@ async function main(){
   if(process.argv.includes('seminar'))return await require('./seminar.cjs')({page,$,click,wait,snap,resize,native,pageErrors,external,updatesSeen,exportsSeen});
   if(process.argv.includes('markdown'))return await markdown();
   if(process.argv.includes('research'))return await research();
-  await click('#update');await page.waitForFunction(()=>document.querySelector('#toast').innerText.includes('本机最新'));
-  assert.deepEqual(updatesSeen.pop(),{action:'update',room:'',drafts:false});
+  await click('#update');await page.waitForFunction(()=>document.querySelector('#toast').innerText.includes('已是最新版本'));
+  assert.deepEqual(updatesSeen.pop(),{action:'update_check',room:'',drafts:false});
+  const offer={state:'offer',current:appVersion,version:'4.2',sha:'a'.repeat(40),ticket:'bound-offer',preview:true,
+    notes:'更新说明\n\n- 研讨时可查看进度。\n- <img src="https://invalid.invalid/tracker"> 仅作文本显示。'};
+  updateReplies=[{state:'checking',message:'正在检查…'},offer];
+  await click('#update');await $('#release-notes').waitFor();
+  assert.match(await $('#release-notes').innerText(),/<img/);
+  assert.equal(await page.locator('#release-notes img').count(),0);
+  assert.match(await $('#modal').innerText(),/试用讨论库/);
+  assert.match(await $('#modal').innerText(),/ustcchy\/Deskmate/);
+  await checkSaveVisible();await snap('update');
+  await resize(390,720);await checkSaveVisible();await snap('update-small');
+  await click('#modal .dialog-foot [data-action=cancel]');
+  await $('#modal').waitFor({state:'hidden'});await resize(1440,900);
+  assert.deepEqual(updatesSeen.splice(0).map(r=>r.action),['update_check','update_status']);
+  updateReplies=[offer,{state:'installing',message:'正在本机编译…'},{state:'ready',ticket:offer.ticket},{error:'仍有回复正在生成'}];
+  await click('#update');await $('#release-notes').waitFor();
+  await click('#modal [data-action=confirm]');await $('#update-phase').waitFor();
+  await page.waitForFunction(()=>document.querySelector('#modal').innerText.includes('仍有回复'));
+  assert.deepEqual(updatesSeen.map(r=>r.action),['update_check','update_install','update_status','update']);
+  assert.deepEqual(updatesSeen[1],{action:'update_install',ticket:offer.ticket,room:'',drafts:false});
+  assert.equal(updatesSeen[3].ticket,offer.ticket);
+  updatesSeen.length=0;
+  await click('#modal [data-action=confirm]');await $('#modal').waitFor({state:'hidden'});
   await $('#input').fill('未发送的内容');await click('#update');
   await page.waitForFunction(()=>document.querySelector('#toast').innerText.includes('草稿'));
-  assert.deepEqual(updatesSeen.pop(),{action:'update',room:'',drafts:true});
+  assert.deepEqual(updatesSeen.pop(),{action:'update_check',room:'',drafts:true});
   assert.equal(await $('#input').inputValue(),'未发送的内容');
   await $('#input').fill('');await page.evaluate(()=>document.querySelector('#toast').hidden=true);
   await layout('desktop');await snap('desktop');
@@ -563,7 +588,7 @@ async function main(){
   await $('#side-input').fill('Gemini 草稿');await click('#side-roles [data-who=codex]');
   assert.equal(await $('#side-input').inputValue(),'');
   await click('#update');await page.waitForFunction(()=>document.querySelector('#toast').innerText.includes('草稿'));
-  assert.deepEqual(updatesSeen.pop(),{action:'update',room:code,drafts:true});
+  assert.deepEqual(updatesSeen.pop(),{action:'update_check',room:code,drafts:true});
   await click('[data-tab="settings"]');
   await click('.toggle');await $('#policy-mode').selectOption('rounds');await $('#amount').fill('2');await snap('policy');
   await checkHelpList('#modal',['scope']);

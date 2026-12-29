@@ -17,9 +17,11 @@ def check(app):
     assert info['CFBundleIdentifier']=='local.tongzhuo.Desk.Preview'
     for key in ('CFBundleShortVersionString','CFBundleVersion','DeskProductVersion'):
         assert info[key]==original[key]
-    expected={'desk.py','seminar.py','seminar_protocol.py','seminar_history.py','web/index.html','web/seminar.js','web/seminar.css'}
+    expected={'desk.py','seminar.py','seminar_protocol.py','seminar_history.py','updater.py','build.zsh','bundle.txt','official.py','web/index.html','web/seminar.js','web/seminar.css'}
     bundled={path.relative_to(backend).as_posix() for path in backend.rglob('*') if path.is_file()}
     assert expected<=bundled
+    assert bundled==set((source/'bundle.txt').read_text().splitlines())
+    assert (contents/'Resources/agy.json').read_bytes()==(source.parent/'tools/mac.json').read_bytes()
     for name in bundled:
         assert (source/name).read_bytes()==(backend/name).read_bytes(),name
     subprocess.run(['/usr/bin/codesign','--verify','--deep','--strict',str(app)],check=True)
@@ -41,7 +43,7 @@ def check(app):
                                        dict(action='seminar',op='create'),dict(action='update',drafts=False))
         assert saved.get('ok')
         assert start['preview'] and start['appVersion']==info['DeskProductVersion'] and not start['rooms']
-        assert '独立试用' in refused['error']
+        assert '确认' in refused['error']
         room=created['room']
         view,=run(dict(sync,room=room))
         assert view['seminarPreferences']['mode']=='seminar' and view['seminarPreferences']['seminar']==room

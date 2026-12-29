@@ -24,7 +24,7 @@ PREVIEW = IDENTIFIER == 'local.tongzhuo.Desk.Preview'
 def release_dir(home):
     # The checkout and any manually copied app may be inside Documents.
     # Neither location is a source of installed builds or receipts.
-    return home / "Applications" / "同桌"
+    return home / "Applications" / ("同桌试用" if PREVIEW else "同桌")
 
 
 DIST = release_dir(Path.home())
@@ -55,7 +55,7 @@ def _local(path, directory):
         raise ReleaseError("应用或更新记录的路径、所有者或写入权限有误。")
 
 
-def build_target():
+def build_target(label=VERSION):
     """Only the builder creates the user's install directory."""
     if DIST.parent.is_symlink() or DIST.is_symlink():
         raise ReleaseError("同桌的安装目录不能使用符号链接。")
@@ -64,7 +64,7 @@ def build_target():
     records = DIST / ".releases"
     if records.is_symlink() or records.exists():
         _local(records, True)
-    return bundle(DIST, VERSION)
+    return bundle(DIST, label)
 
 
 def _fingerprint(app, label):
@@ -99,6 +99,28 @@ def register(folder, label):
         fp.write(digest)
 
 
+def publish(staging, label):
+    """Publish a signed build on the same volume, without replacing any existing item."""
+    target = build_target(label)
+    register(staging, label)
+    records = DIST / ".releases"
+    records.mkdir(mode=0o700, exist_ok=True)
+    _local(records, True)
+    receipt = records / label
+    # Exclusive reservation. A receipt without its matching app is never launchable.
+    staged_receipt = staging / ".releases" / label
+    os.link(staged_receipt, receipt)
+    try:
+        if os.path.lexists(target):
+            raise FileExistsError("已存在同名应用。")
+        os.rename(bundle(staging, label), target)
+    except OSError:
+        if receipt.samefile(staged_receipt):
+            receipt.unlink()
+        raise
+    return target
+
+
 def verified(folder, label):
     app = bundle(folder, label)
     receipt = folder / ".releases" / label
@@ -112,13 +134,15 @@ def verified(folder, label):
     return app
 
 
-def latest(folder, newer_than=None):
+def latest(folder, newer_than=None, *, missing_ok=False):
     """A stray .app or an unregistered work in progress must not become an update."""
     records = folder / ".releases"
     try:
         _local(folder, True)
         _local(records, True)
     except FileNotFoundError as exc:
+        if missing_ok:
+            return None
         raise ReleaseError("没有找到本机构建记录。请先运行 make build 安装同桌。") from exc
     floor = version_key(newer_than) if newer_than else (-1,)
     candidates = []
@@ -148,7 +172,7 @@ def launch(app):
 
 def retire_older(current, active):
     """Only a managed installation may clean up other verified releases."""
-    if PREVIEW or current != bundle(DIST, VERSION):
+    if current != bundle(DIST, VERSION):
         return []
     folder = DIST
     # Do not resolve paths to running copies outside the managed directory.

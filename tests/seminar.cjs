@@ -92,9 +92,12 @@ module.exports=async({page,$,click,wait,snap,resize,native,pageErrors,external,u
  await press('exit');await $('#shell').waitFor();
  assert.equal(await $('#input').inputValue(),'聊天草稿');
  assert.doesNotMatch(await $('#room-list').innerText(),/评测结果/);
- await click('#update');assert(updatesSeen.at(-1).drafts);
+ await click('#update');await $('#modal').waitFor({state:'hidden'});assert(updatesSeen.at(-1).drafts);
  await clearToast();
  await press('enter');await $('#m-aside').waitFor();
+ await click('#m-update');await $('#modal').waitFor({state:'hidden'});
+ assert.equal(updatesSeen.at(-1).action,'update_check');assert(updatesSeen.at(-1).drafts);
+ await clearToast();
  assert.equal(await $('#m-input').inputValue(),'研讨草稿');
  assert.equal(await $('#m-aside').inputValue(),'独立的侧边草稿');
  await press('aside-send');

@@ -2,7 +2,16 @@
 # Build a self-contained Apple Silicon application, without downloads or client changes.
 set -euo pipefail
 umask 077
-src="${0:A:h}"
+builder="${0:A:h}"
+src="$builder"
+upgrade=0
+if [[ "${1:-}" == "--upgrade" ]]; then
+  # Only the installed builder runs. The new source supplies app resources and Swift inputs.
+  upgrade=1
+  src="${2:A}"
+  shift 2
+  (( $# )) || exit 1
+fi
 version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$src/Info.plist")"
 preview=0
 if [[ "${1:-}" == "--preview" ]]; then
@@ -31,19 +40,26 @@ res="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$res/app/web" "$base/Desk.iconset" "$cache" "${out:h}"
 arch_flags=(-swift-version 5 -target arm64-apple-macosx13.0 -module-cache-path "$cache")
 /usr/bin/xcrun swiftc $arch_flags -parse-as-library -O "$src/main.swift" "$src/DeepSeek.swift" -o "$app/Contents/MacOS/Tongzhuo"
-/usr/bin/xcrun swiftc $arch_flags "$src/icon.swift" -o "$base/MakeIcon"
-"$base/MakeIcon" "$base/Desk.iconset"
-/usr/bin/iconutil -c icns "$base/Desk.iconset" -o "$res/Desk.icns"
+if (( upgrade )); then
+  /bin/cp "$builder/../Desk.icns" "$res/Desk.icns"
+else
+  /usr/bin/xcrun swiftc $arch_flags "$src/icon.swift" -o "$base/MakeIcon"
+  "$base/MakeIcon" "$base/Desk.iconset"
+  /usr/bin/iconutil -c icns "$base/Desk.iconset" -o "$res/Desk.icns"
+fi
 /bin/cp "$src/Info.plist" "$app/Contents/Info.plist"
 if (( preview )); then
   /usr/bin/plutil -replace CFBundleIdentifier -string local.tongzhuo.Desk.Preview "$app/Contents/Info.plist"
   /usr/bin/plutil -replace CFBundleDisplayName -string "同桌试用" "$app/Contents/Info.plist"
 fi
-/bin/cp "$src"/{desk,bridge,store,desktop,agents,clients,recall,codex_history,gemini_recall,research,seminar,seminar_protocol,seminar_history,quota,turns,setup_local,releases}.py "$res/app/"
-/bin/cp "$src"/web/{app.js,seminar.js,seminar.css,workshop.js,workshop.css,style.css,index.html,brand.svg,markdown.js,markdown.css} "$res/app/web/"
 mkdir "$res/app/web/vendor"
-/bin/cp "$src"/web/vendor/{markdown-it,katex}.{min.js,LICENSE.txt} "$res/app/web/vendor/"
-agy="${src:h}/.runtime/agy"
+resource='^((web/(vendor/)?)?[a-zA-Z0-9][a-zA-Z0-9._-]*)$'
+while IFS= read -r item; do
+  [[ "$item" =~ $resource && -f "$src/$item" && ! -L "$src/$item" ]] || exit 1
+  /bin/cp "$src/$item" "$res/app/$item"
+done < "$src/bundle.txt"
+/bin/cp "$src/../tools/mac.json" "$res/agy.json"
+agy="${TONGZHUO_AGY:-${src:h}/.runtime/agy}"
 if [[ ! -x "$agy" ]]; then
   print -u2 '请先运行 /usr/bin/python3 -I tools/get_official.py'
   exit 1

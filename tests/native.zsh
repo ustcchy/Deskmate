@@ -5,16 +5,19 @@ base="${0:A:h:h}"
 src="$base/src"
 version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$src/Info.plist")"
 out="$base/.build/$version"
-cache="${TONGZHUO_MODULE_CACHE:-$base/.build/modules}"
-mkdir -p "$out" "$cache"
+mkdir -p "$out"
 # The two independently launched apps must not need access to Documents.
 # WebKit loads its local page from an app in the user's test cache.
 state="$(mktemp -d "${TMPDIR%/}/tongzhuo-native-XXXXXX")"
 testdir="$HOME/Library/Caches/local.tongzhuo.LocalTest/${state:t}"
+cache="${TONGZHUO_MODULE_CACHE:-$state/modules}"
+mkdir -p "$cache"
 /usr/bin/xcrun swiftc -swift-version 5 -target arm64-apple-macosx13.0 -parse-as-library -module-cache-path "$cache" "$src/DeepSeek.swift" "$base/tests/DigestChecks.swift" -o "$state/check-digest"
 "$state/check-digest"
 mkdir -p "${testdir:h}"
 mkdir "$testdir"
+# Only the two directories created above belong to this run.
+trap '/usr/bin/python3 -IB -c "import shutil,sys; [shutil.rmtree(p, ignore_errors=True) for p in sys.argv[1:]]" "$state" "$testdir"' EXIT
 print "Native test directory: $state"
 /usr/bin/python3 -IB - "$base/tests" "$testdir" <<'PY'
 import sys
@@ -29,7 +32,7 @@ bundle="$app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources/app/web"
 sed 's/local.tongzhuo.Desk/local.tongzhuo.LocalTest/g;s/同桌<\//同桌测试<\//g' "$src/Info.plist" > "$bundle/Info.plist"
 /usr/bin/xcrun swiftc -swift-version 5 -target arm64-apple-macosx13.0 -parse-as-library -D DESK_TEST -module-cache-path "$cache" "$src/main.swift" "$src/DeepSeek.swift" -o "$bundle/MacOS/Tongzhuo"
-cp "$src"/{desk,store,desktop,bridge,turns,agents,clients,recall,codex_history,gemini_recall,research,seminar,seminar_protocol,seminar_history,quota,releases}.py "$bundle/Resources/app/"
+cp "$src"/{desk,store,desktop,bridge,turns,agents,clients,recall,codex_history,gemini_recall,research,seminar,seminar_protocol,seminar_history,quota,releases,updater,official}.py "$bundle/Resources/app/"
 cp "$src"/web/{app.js,seminar.js,seminar.css,workshop.js,workshop.css,style.css,index.html,brand.svg,markdown.js,markdown.css} "$bundle/Resources/app/web/"
 mkdir "$bundle/Resources/app/web/vendor"
 cp "$src"/web/vendor/{markdown-it,katex}.{min.js,LICENSE.txt} "$bundle/Resources/app/web/vendor/"

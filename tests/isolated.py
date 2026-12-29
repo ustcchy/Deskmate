@@ -13,6 +13,7 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory(prefix='desk-check-') as tmp:
         app=Path(tmp)/f'同桌 {version}.app'
         env=dict(os.environ,TEST_BUNDLE=str(app),TONGZHUO_BUILD_ROOT=tmp)
+        env.setdefault('TONGZHUO_MODULE_CACHE',str(Path(tmp)/'modules'))
         subprocess.run(['/bin/zsh','src/build.zsh',str(app)],cwd=root,env=env,check=True)
         result=subprocess.run([sys.executable,'-B','-m','unittest','discover','-s','tests'],cwd=root,env=env)
         sys.exit(result.returncode)

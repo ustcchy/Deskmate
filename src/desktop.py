@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import releases
+import updater
 import codex_history
 import seminar_history
 from store import DeskError, clean, MAX_BODY
@@ -200,9 +201,12 @@ def dispatch(st,p,runner=None,models=None):
         return {'ok':True}
     raise DeskError('未知的请求。')
 
-def prepare_update(st, request):
-    if releases.PREVIEW:
-        raise DeskError('这是独立试用版，不会切换或清理正式安装。')
+def ensure_no_drafts(request):
+    if request.get('drafts') is not False:
+        raise DeskError('有未发送的群聊、研讨或侧边草稿。请先处理草稿再更新。')
+
+
+def prepare_update(st, request, expected=None):
     try:
         version=releases.latest(releases.DIST, releases.VERSION)
     except releases.ReleaseError as exc:
@@ -213,8 +217,9 @@ def prepare_update(st, request):
         raise DeskError('新版应用未通过完整性检查，已保留当前窗口。') from exc
     if not version:
         return None
-    if request.get('drafts') is not False:
-        raise DeskError('有未发送的群聊或侧边草稿。请先处理草稿再更新。')
+    if expected and version != expected:
+        raise DeskError('本机版本已变化，请重新检查更新。')
+    ensure_no_drafts(request)
     st.focus(request.get('room'),restarting=True)
     return version
 
@@ -223,13 +228,14 @@ def run(st,offline=False):
     runner=Runner(st,read_quota=(lambda who:[]) if offline else None)
     try:
         st.seminar.models=catalog()
-        update=serve(st,runner,st.seminar.models)
+        update=serve(st,runner,st.seminar.models,offline)
     finally:
         runner.close()
     if update:
         releases.relaunch(parent,update)
 
-def serve(st,runner,models):
+def serve(st,runner,models,offline=False):
+    updates=updater.Updater(offline)
     update=None
     while True:
         raw=sys.stdin.buffer.readline(524289)
@@ -243,12 +249,23 @@ def serve(st,runner,models):
             request=json.loads(raw)
             if update:
                 raise DeskError('正在切换到新版本。')
-            if isinstance(request,dict) and request.get('action')=='update':
-                update=prepare_update(st,request)
+            action=request.get('action') if isinstance(request,dict) else None
+            if action=='update_check':
+                ensure_no_drafts(request)
+                result=updates.start()
+            elif action=='update_status':
+                result=updates.status()
+            elif action=='update_install':
+                ensure_no_drafts(request)
+                st.focus('',restarting=True)
+                result=updates.start(request.get('ticket') or '')
+            elif action=='update':
+                expected=updates.confirmed(request.get('ticket'))
+                update=prepare_update(st,request,expected)
                 result={'updating':bool(update),'version':update or releases.VERSION}
             else:
                 result=dispatch(st,request,runner,models)
-        except DeskError as e:
+        except (DeskError,releases.ReleaseError) as e:
             result={'error':str(e)}
         except (ValueError,TypeError,UnicodeError,OverflowError,RecursionError):
             result={'error':'请检查输入内容。'}

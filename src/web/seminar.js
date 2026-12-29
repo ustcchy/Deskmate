@@ -77,7 +77,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    rooms=response.rooms.filter(r=>r.seminar_state);
    $('m-version').textContent=response.appVersion;
    $('m-version').title='安装包 '+(response.packageVersion||response.appVersion);
-   $('m-update').title=response.preview?'独立试用，不会更改正式安装':'检查本机版本';
+   $('m-update').title=response.preview?'检查 GitHub 试用版更新，不影响正式安装':'检查 GitHub 和本机更新';
    connection=response.geminiCheck||null;
    if($('m-check-status'))setHTML('m-check-status',connectionControl());
  }

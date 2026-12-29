@@ -1872,26 +1872,69 @@ async function post(checked=false){
  else{await sync(true);bottom();if(!withModels())toast('已发布到本机，等待原窗口收取')}
  el.focus();
 }
-async function updateApp(){
- if(!key||modal.open)return;
+function updateContext(){
  saveDraft();saveSide();
- const hasDrafts=seminar.drafts||drafts.size>0||Array.from(sideDrafts.values()).some(d=>d.body);
- const button=$(seminar.active?'m-update':'update'),surface=seminar.active?$('meeting'):frame;
- button.setAttribute('aria-busy','true');
- surface.inert=true;
- const hint=setTimeout(()=>toast('正在检查本机版本…'),350);
- let switching=false;
- try{
-   const result=await api('update',{room:seminar.active?seminar.id:isDemo()?'':selected,drafts:hasDrafts});
-   switching=result.updating;
-   toast(switching?'正在打开同桌 '+result.version+'…':'已是本机最新版本 · 同桌 '+result.version);
- }finally{
-   clearTimeout(hint);
-   if(!switching){
-     surface.inert=false;
-     button.removeAttribute('aria-busy');
-   }
+ return {room:seminar.active?seminar.id:isDemo()?'':selected,
+   drafts:!!(seminar.drafts||drafts.size||Array.from(sideDrafts.values()).some(d=>d.body))};
+}
+function updateProgress(title,installing){
+ dialog({title,icon:'update',ok:'',cancel:installing?'':'取消',
+   content:`<p id="update-phase" role="status">${installing?'正在准备更新…':'正在检查 GitHub 和本机版本…'}</p>
+     <progress class="update-meter" aria-label="更新进度"></progress>
+     ${installing?'<p class="muted">完成后将自动重启，请保持窗口打开。</p>':''}`});
+ if(installing)qs('.dialog-top button',modal).hidden=true;
+ return $('update-phase');
+}
+async function pollUpdate(phase,result){
+ while(modal.open&&phase.isConnected&&['checking','installing'].includes(result.state)){
+   phase.textContent=result.message;
+   await new Promise(resolve=>setTimeout(resolve,450));
+   if(!modal.open||!phase.isConnected)return;
+   result=await api('update_status');
  }
+ if(modal.open&&phase.isConnected)return result;
+}
+async function installUpdate(offer){
+ const phase=updateProgress('正在更新到同桌 '+offer.version,true);
+ const ticket=offer.ticket;
+ try{
+   const ready=await pollUpdate(phase,await api('update_install',{ticket,...updateContext()}));
+   if(!ready||ready.state!=='ready'||ready.ticket!==ticket)throw Error('版本已变化，请重新检查更新。');
+   phase.textContent='正在复核本机签名和未完成的任务…';
+   const result=await api('update',{ticket,...updateContext()});
+   if(!result.updating)throw Error('未找到刚才确认的版本，请重新检查更新。');
+   phase.textContent='正在重启同桌 '+result.version+'…';
+ }catch(e){
+   dialog({title:'更新未完成',icon:'info',content:`<p>${esc(e.message)}</p><p class="muted">当前窗口和讨论都已保留。</p>`});
+ }
+ return false;
+}
+async function checkUpdate(phase){
+ try{
+   const result=await pollUpdate(phase,await api('update_check',updateContext()));
+   if(!result)return;
+   if(result.state==='current'){
+     modal.close();
+     toast((result.offline?'已是本机最新版本':'已是最新版本')+' · 同桌 '+result.version);
+     return;
+   }
+   if(result.state!=='offer')throw Error('请稍后重新检查更新。');
+   const origin=result.sha?'GitHub · ustcchy/Deskmate · '+result.sha.slice(0,8):'本机已验证的版本';
+   const scope=result.preview?'试用版将继续使用试用讨论库，正式版不受影响。':'聊天记录、设置和登录状态会保留。';
+   dialog({title:'同桌 '+result.version+' 可更新',icon:'update',wide:true,cancel:'稍后',
+     content:`<div class="release-source"><b>${esc(result.current)} → ${esc(result.version)}</b><span>${esc(origin)}</span></div>
+       <div id="release-notes" class="modal-copy" tabindex="0">${esc(result.notes)}</div>
+       <p>${result.sha?'将下载源码，在这台 Mac 上编译并重启。':'将重启并打开本机新版。'}${scope}</p>`,
+     ok:result.sha?'下载更新并重启':'切换并重启',run:()=>installUpdate(result)});
+ }catch(e){
+   if(!modal.open||!phase.isConnected)return;
+   modal.close();toast(e.message,true);
+ }
+}
+function updateApp(){
+ if(!key||modal.open)return;
+ // Closing the check dialog discards its result, even when the network responds later.
+ void checkUpdate(updateProgress('检查更新',false));
 }
 async function exec(action,el){
  if(action==='m-exit'){

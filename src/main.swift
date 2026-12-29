@@ -253,7 +253,8 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
                     DispatchQueue.main.async { NSApp.terminate(nil) }
                 }
             }
-        case "sync","seminar","create","send","recipient","configure","policy","defaults","aside","cancel","retry",
+        case "update_check","update_status","update_install",
+             "sync","seminar","create","send","recipient","configure","policy","defaults","aside","cancel","retry",
              "rename","pause","allow","pin","approve","block","delete","preferences","theme","archive",
              "permissions","peer_mode","pure_mode","stops","codex_memory","gemini_memory",
              "study","bookmark","find_messages","resume_peer","codex_login","codex_history","codex_projects":
@@ -428,7 +429,15 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
     }
     private func testUpdate(){
         try? "ready".write(to:testRoot.appendingPathComponent("switching"),atomically:true,encoding:.utf8)
-        web.evaluateJavaScript("document.querySelector('#update').click()")
+        web.evaluateJavaScript("""
+            document.querySelector('#update').click();
+            const confirmation = setInterval(() => {
+                if (document.querySelector('#release-notes')) {
+                    clearInterval(confirmation);
+                    document.querySelector('#modal [data-action=confirm]').click();
+                }
+            }, 100);
+            """)
     }
     private func checkRestart(_ remaining:Int=30) {
         let status="""
