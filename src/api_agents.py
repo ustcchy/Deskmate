@@ -12,8 +12,12 @@ NATIVE=('codex','gemini')
 API=('deepseek','custom')
 NAMES=dict(codex='Codex',gemini='Gemini',deepseek='DeepSeek',custom='API')
 DEEPSEEK='https://api.deepseek.com'
-DEFAULTS=dict(codex='实现、实验设计与复现',gemini='资料调研、寻找反例与独立核验',
+PREVIOUS_DEFAULTS=dict(codex='实现、实验设计与复现',gemini='资料调研、寻找反例与独立核验',
               deepseek='分析推理、检查假设与论证',custom='独立分析与核验')
+DEFAULTS=dict(codex='严谨拆解问题，设计对照实验，编写和调试代码，复现并核验结果',
+              gemini='调研文献，跨领域联想，跳出已有框架提出新假设和替代方案',
+              deepseek='独立审查论证，识别隐含前提，寻找反例，指出证据缺口',
+              custom='')
 
 
 def endpoint(value):
@@ -46,7 +50,7 @@ def profiles(saved=None):
         if not isinstance(item,dict) or set(item)-({'specialty','url','model','label'} if key=='custom' else {'specialty'}):
             raise DeskError('请检查 Agent 配置。')
         specialty=item.get('specialty',default)
-        if not isinstance(specialty,str) or len(specialty)>240 or not specialty.strip():
+        if not isinstance(specialty,str) or len(specialty)>240 or (key!='custom' and not specialty.strip()):
             raise DeskError('请填写 Agent 的能力，最多 240 字。')
         out[key]=dict(specialty=specialty.strip())
         if key=='custom':
@@ -118,7 +122,8 @@ def generate(store,job,report,stop):
     report('正在等待 API 回复','',dict(events=[start],promptChars=len(prompt)))
     result=request(profile['provider'],job['api_base'],profile['model'],prompt,stop)
     if result.get('state')!='ready' or not result.get('text'):
-        reason={'key':'请在 Agent 页面设置 API Key。','login':'密钥未通过验证，请检查 API Key 和访问权限。',
+        reason={'key':'请在「模型与连接」中设置 API Key。','config':'无法读取本机 config.json，请检查格式与文件权限。',
+                'login':'密钥未通过验证，请检查 API Key 和访问权限。',
                 'balance':'API 余额不足。','busy':'API 请求过于频繁。','model':'请检查 API 地址和模型名。',
                 'partial':'API 回复不完整，请缩短上下文后再试。','redirect':'已拒绝 API 重定向，请核对地址。'}
         raise DeskError(reason.get(result.get('state'),'API 请求失败，请检查地址、网络和模型。'))

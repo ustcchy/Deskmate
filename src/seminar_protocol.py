@@ -12,7 +12,7 @@ ROLES=(*SPEAKERS,'scribe')
 LABELS=dict(chair='主持人',a='Codex',b='Gemini',scribe='记录员',me='你',system='Trio')
 MENTION=re.compile(r'(?<![\w.@])[@＠](主持人|chair|讨论者\s*[ab]|[ab])(?![a-z0-9_])',re.I|re.ASCII)
 REFERENCE=re.compile(r'\[#([1-9]\d{0,8})\]')
-SPECIALTIES=dict(chair='规划议程、分配任务、判断进度与总结',a='实现、实验设计与复现',b='资料调研、寻找反例与独立核验',scribe='提炼进展与更正')
+SPECIALTIES=dict(chair='规划议程、分配任务、判断进度与总结',scribe='提炼进展与更正')
 FLAGS=('memory','search','commands')
 
 
@@ -56,7 +56,7 @@ def default_config(models):
             model=next((v for v in models[engine] if v['model']=='gpt-6.2-sol'),model)
         effort='low' if role=='scribe' and 'low' in model['levels'] else model.get('default',model['levels'][0])
         people[role]=dict(provider=engine,model=model['model'],name=model['name'],effort=effort,
-                          specialty=SPECIALTIES[role],memory=False,search=role in WRITERS,commands=False,
+                          specialty=SPECIALTIES.get(role,api.DEFAULTS[engine]),memory=False,search=role in WRITERS,commands=False,
                           history=dict(seminar_history.OFF))
     return dict(people=people,experiments=False,gpu='',agents=api.profiles())
 
@@ -113,7 +113,8 @@ def config_patch(base,patch,models,proposal=False):
             raise DeskError('请选择各成员的权限。')
         if role=='scribe' and any(member[k] for k in FLAGS) or role=='chair' and member['commands']:
             raise DeskError('记录员只读公开消息，主持人不能执行命令。')
-        member['specialty']=clean(member['specialty'],240,'专长')
+        if not (role in WRITERS and engine=='custom' and member['specialty']==''):
+            member['specialty']=clean(member['specialty'],240,'专长')
         out['people'][role]=member
     if 'experiments' in patch:
         if type(patch['experiments']) is not bool:
@@ -211,7 +212,7 @@ def instructions(job,tools):
                 '更正旧条时 about 填被更正条的原始消息序号，note 提供完整替代文字。每次只处理一条，不重写其他纪要。')
         tools=''
     elif role=='chair':
-        prompt=('你统筹规划、质量、时间和最后交付。按 config.people 中两人的 specialty 派工，避免亲自深挖或逐句裁决。'
+        prompt=('你统筹规划、质量、时间和最后交付。参考 config.people 中两人的 specialty 灵活派工，专长为空时按议题需要安排。避免亲自深挖或逐句裁决。'
                 '协议字段使用 a、b，正文使用 names 里的 Agent 名称。'
                 '先读 minutes 的新增与更正，再读 public 中本次点名的原文。recorded 表示已整理到的序号。'
                 '结合用户委托、计划、决定、未决问题、当前时间与真实额度再回应。额度未知时不能假定充足。'

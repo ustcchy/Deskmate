@@ -1716,7 +1716,7 @@ function privacy(){
  <strong>连续发消息</strong><p>直接发送给默认接收人，也可用 @ 指定本条由谁回复。还没开始时会把新消息一起看。正在回复时，Codex 会尝试插入本轮，Gemini 和未确认插话的 Codex 会先答完，再合并处理补充。原回复会保留。其他助手的消息发布后按接话设置处理，另起一次回复会使用额度。</p>
  <strong>自动接话</strong><p>${peerHelp()}逐条确认时，只在消息发布后唤醒另一方。可在设置中关闭。</p>
  <strong>联合研讨</strong><p>使用这两位助手各自的群聊会话。主题、议程、发言摘录、固定资料和你对材料请求的补充会随研讨发送。仅本次研讨直发不改变其他群聊的发言规则。若启用断线补试，每一步最多额外请求一次，该次研讨禁用执行命令。</p>
- <strong>摘记与整理</strong><p>跨讨论搜索、书签备注与本机纪要都在本机处理。可单独勾选已发布的发言，确认后才把所选正文、显示名和序号发往 DeepSeek，使用你自己的 API Key 和额度。返回的摘要仅本机保存。密钥只在原生窗口输入，可选保存到系统钥匙串。明文导出前请检查内容。</p>
+ <strong>摘记与整理</strong><p>跨讨论搜索、书签备注与本机纪要都在本机处理。可单独勾选已发布的发言，确认后才把所选正文、显示名和序号发往 DeepSeek，使用你自己的 API Key 和额度。返回的摘要仅本机保存。密钥只在原生窗口输入，可选明文保存到本机配置文件。明文导出前请检查内容。</p>
  <strong>记忆与项目历史</strong>
  <p>不同客户端的记忆分别设置。两位同类助手有独立会话和工作目录，共用账户、记忆开关和历史授权范围。Codex 可读取日常 Codex App 的记忆，Gemini 可参考 Antigravity 桌面知识库。记忆摘要和相关条目只发给对应助手，不会自动读取历史聊天原文。切换后下一轮生效。</p>
  <p>开启「Codex 历史」后，只有 Codex 可以查阅允许的本机 Codex 项目、对话标题和问答。查到的内容会发给 OpenAI，可能留在同桌专用的 Codex 会话中。</p>
@@ -1952,7 +1952,7 @@ async function exec(action,el){
  if(seminar.active&&action==='guide')return dialog({title:'用 Trio 开始研讨',icon:'notebook',
    content:'<p>在「全局设置 → 模型与连接」登录 Agent，设置默认能力。新建研讨后，点「选择成员与分工」可以为这一场单独调整。</p><p>告诉主持人要研究的问题，确认计划后开会。开会后可请主持人改名，用 @ 点名，点纪要里的序号回到原文。</p>'});
  if(seminar.active&&action==='privacy')return dialog({title:'隐私与存储',icon:'lock',
-   content:'<p>研讨记录保存在本机。筹备消息交给主持人，开会后共享公开材料。侧边对话只交给对应成员，不进入纪要。</p><p>启用记忆与历史后，查阅结果会发给对应服务。API 成员无法读取本机历史。请确认服务可信，密钥只在系统钥匙串中保存。</p>'});
+   content:'<p>研讨记录保存在本机。筹备消息交给主持人，开会后共享公开材料。侧边对话只交给对应成员，不进入纪要。</p><p>启用记忆与历史后，查阅结果会发给对应服务。API 成员无法读取本机历史。请确认服务可信，密钥以明文保存在本机 ~/Library/Application Support/Trio/config.json，请勿分享该文件。</p>'});
  if(seminar.active&&['new','preferences','search','find-all'].includes(action))
    return seminar.act(({new:'new',preferences:'settings',search:'search','find-all':'filter'})[action],el);
  const who=el?.dataset.who,id=Number(el?.dataset.id),rid=el?.dataset.room||selected;

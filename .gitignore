@@ -19,6 +19,9 @@ node_modules/
 *.log
 
 # 本机配置和讨论库
+config.json
+config.json.*
+.config.*.tmp
 .env
 .env.*
 *.local

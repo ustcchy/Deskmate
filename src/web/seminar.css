@@ -352,13 +352,17 @@ dialog.m-config{width:min(970px,96vw)}
 .m-agent-grid{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(min(218px,100%),1fr);gap:12px;overflow-x:auto;overscroll-behavior-inline:contain;scroll-snap-type:x proximity;padding:0 0 9px}
 .m-agent-card{min-width:0;padding:17px 15px;border-radius:15px;background:var(--sub);border:1px solid var(--line);scroll-snap-align:start}
 .m-agent-card>h3{display:flex;flex-direction:column;gap:5px;font-size:16px;line-height:1.4;font-weight:620;margin:0 0 7px}
+.m-agent-card>h3>b{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:4px;font-weight:inherit}
+.m-key-status{font-size:11.5px;line-height:1.55;color:var(--dim);font-weight:500}
+.m-key-status[data-state=saved]{color:var(--brandInk);background:var(--active);border-radius:6px;padding:2px 6px}
+.m-key-status:is([data-state=failed],[data-state=invalid]){color:var(--honey)}
 .m-agent-card>h3 span{font-size:12px;line-height:1.45;font-weight:470;color:var(--dim);min-height:1.45em;overflow-wrap:anywhere}
 .m-agent-card>h3 [data-state=ready]{color:var(--brandInk)}
 .m-agent-card>h3 :is([data-state=login],[data-state=network],[data-state=unavailable]){color:var(--honey)}
 .m-agent-card .m-muted{margin:5px 0;line-height:1.6;min-height:3.2em}
 .m-agent-card .field{margin:13px 0 0;min-width:0}
 .m-agent-card .field :is(input,textarea){font-size:13px;width:100%;min-height:32px;padding:7px 9px;background:var(--paper)}
-.m-agent-card .field textarea{height:62px;resize:vertical;line-height:1.5}
+.m-agent-card .field textarea{height:78px;resize:vertical;line-height:1.5}
 .m-agent-card .field label{margin:0 0 6px;font-size:12px;line-height:1.2;color:var(--dim);font-weight:500}
 .m-connection-fields{display:grid;grid-template-columns:1fr 1fr;gap:0 8px}
 .m-connection-fields .field:last-child{grid-column:1/-1}
@@ -410,6 +414,7 @@ dialog.m-config{width:min(970px,96vw)}
 }
 @media(max-width:760px){
  #modal.m-global #modal-body{--inset:10px}
+ .m-agent-grid{scroll-snap-type:none}
  .m-config-nav{width:82px;padding:10px 5px}
  .m-config-nav button{flex-direction:column;gap:6px;padding:10px 2px;font-size:12px}
 

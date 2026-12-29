@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import Security
+import Darwin
 
 // The page can ask to organize selected message IDs. The HTTP endpoint, prompt and
 // credential never come from the page, and the response has no tools or posting authority.
@@ -12,34 +12,80 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
-private enum DeepSeekCredential {
-    static let item: [String:Any] = [
-        kSecClass as String:kSecClassGenericPassword,
-        kSecAttrService as String:"local.tongzhuo.Desk.deepseek",
-        kSecAttrAccount as String:"api.deepseek.com"
-    ]
-    static func read(_ item:[String:Any]=item) -> String? {
-        var q=item
-        q[kSecReturnData as String]=true
-        q[kSecMatchLimit as String]=kSecMatchLimitOne
-        var result:CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary,&result)==errSecSuccess,
-              let data=result as? Data else { return nil }
-        return String(data:data,encoding:.utf8)
+// Both editions and the native API worker resolve the same user-owned file.
+// A missing file is fine. Never silently replace an unreadable or unsafe one.
+struct APIKeyFile {
+    enum Failure:Error { case unsafe,invalid,busy }
+    #if DESK_TEST
+    static let shared=APIKeyFile(home:testHome)
+    #else
+    static let shared=APIKeyFile(home:URL(fileURLWithPath:ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()))
+    #endif
+    let directory:URL
+    private let name="config.json"
+    private let limit=1_048_576
+
+    init(home:URL) {
+        directory=home.appendingPathComponent("Library/Application Support/Trio",isDirectory:true)
     }
-    static func save(_ value:String, to item:[String:Any]=item) -> Bool {
-        var add=item
-        add[kSecAttrLabel as String]="Trio · "+(item[kSecAttrAccount as String] as? String ?? "API")
-        add[kSecValueData as String]=Data(value.utf8)
-        let status=SecItemAdd(add as CFDictionary,nil)
-        if status==errSecDuplicateItem {
-            return SecItemUpdate(item as CFDictionary,[kSecValueData as String:Data(value.utf8)] as CFDictionary)==errSecSuccess
+    static func valid(_ key:String) -> Bool {
+        (1...2048).contains(key.utf8.count) && key.utf8.allSatisfy { $0>32 && $0<127 }
+    }
+    private func openFolder(create:Bool) throws -> Int32? {
+        if create {
+            try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,
+                                                    attributes:[.posixPermissions:0o700])
         }
-        return status==errSecSuccess
+        let fd=open(directory.path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_DIRECTORY)
+        if fd<0 && errno==ENOENT && !create {return nil}
+        guard fd>=0 else {throw Failure.unsafe}
+        var info=stat()
+        guard fstat(fd,&info)==0,info.st_uid==geteuid(),info.st_mode & 0o077 == 0 else {
+            close(fd);throw Failure.unsafe
+        }
+        return fd
     }
-    static func remove(_ item:[String:Any]=item) -> Bool {
-        let status=SecItemDelete(item as CFDictionary)
-        return status==errSecSuccess || status==errSecItemNotFound
+    private func contents(_ folder:Int32) throws -> ([String:Any],[String:String]) {
+        let fd=openat(folder,name,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK)
+        if fd<0 && errno==ENOENT {return ([:],[:])}
+        guard fd>=0 else {throw Failure.unsafe}
+        defer {close(fd)}
+        var info=stat()
+        guard fstat(fd,&info)==0,info.st_mode & S_IFMT == S_IFREG,info.st_nlink==1,
+              info.st_uid==geteuid(),info.st_mode & 0o077 == 0,info.st_size<=limit else {throw Failure.unsafe}
+        let file=FileHandle(fileDescriptor:fd,closeOnDealloc:false)
+        guard let bytes=try file.read(upToCount:limit+1),bytes.count==info.st_size,
+              let doc=try JSONSerialization.jsonObject(with:bytes) as? [String:Any],
+              let keys=(doc["apiKeys"] ?? [String:String]()) as? [String:String] else {throw Failure.invalid}
+        return (doc,keys)
+    }
+    func read(_ id:String) throws -> String? {
+        guard let folder=try openFolder(create:false) else {return nil}
+        defer {close(folder)}
+        guard let key=try contents(folder).1[id] else {return nil}
+        guard Self.valid(key) else {throw Failure.invalid}
+        return key
+    }
+    func set(_ key:String?,for id:String) throws {
+        if let key=key,!Self.valid(key) {throw Failure.invalid}
+        guard let folder=try openFolder(create:key != nil) else {return}
+        defer {close(folder)}
+        // Serialize read-modify-write between editions. Readers see either intact file.
+        guard flock(folder,LOCK_EX|LOCK_NB)==0 else {throw Failure.busy}
+        var (doc,keys)=try contents(folder)
+        if keys[id]==key {return}
+        keys[id]=key
+        doc["apiKeys"]=keys
+        let bytes=try JSONSerialization.data(withJSONObject:doc,options:[.prettyPrinted,.sortedKeys,.withoutEscapingSlashes])
+        guard bytes.count<=limit else {throw Failure.invalid}
+        let tmp=".config."+UUID().uuidString+".tmp"
+        let fd=openat(folder,tmp,O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW|O_CLOEXEC,0o600)
+        guard fd>=0 else {throw Failure.unsafe}
+        defer {close(fd);unlinkat(folder,tmp,0)}
+        let file=FileHandle(fileDescriptor:fd,closeOnDealloc:false)
+        try file.write(contentsOf:bytes)
+        try file.synchronize()
+        guard renameat(folder,tmp,folder,name)==0 else {throw Failure.unsafe}
     }
 }
 
@@ -99,11 +145,13 @@ enum DigestAPI {
         #else
         let alert=NSAlert()
         alert.messageText="移除Trio保存的 DeepSeek 密钥？"
-        alert.informativeText="只移除Trio在系统钥匙串中的这一项。已保存的摘要仍在本机。"
+        alert.informativeText="只移除本机配置里的 DeepSeek 密钥。已保存的摘要仍在本机。"
         alert.addButton(withTitle:"取消")
         alert.addButton(withTitle:"移除密钥")
         alert.beginSheetModal(for:window) { result in
-            done(result == .alertSecondButtonReturn && DeepSeekCredential.remove())
+            guard result == .alertSecondButtonReturn else {done(false);return}
+            do {try APIKeyFile.shared.set(nil,for:"deepseek");done(true)}
+            catch {done(false)}
         }
         #endif
     }
@@ -122,7 +170,7 @@ enum DigestAPI {
         let field=NSSecureTextField(frame:NSRect(x:0,y:34,width:340,height:28))
         field.placeholderString="API Key，留空则使用已保存的密钥"
         field.setAccessibilityLabel("DeepSeek API Key")
-        let remember=NSButton(checkboxWithTitle:"将本次输入的密钥保存或更新到系统钥匙串",target:nil,action:nil)
+        let remember=NSButton(checkboxWithTitle:"将本次密钥明文保存在本机配置中",target:nil,action:nil)
         remember.frame=NSRect(x:0,y:0,width:340,height:24)
         remember.state = .off
         let box=NSView(frame:NSRect(x:0,y:0,width:340,height:64))
@@ -136,7 +184,9 @@ enum DigestAPI {
             guard result == .alertFirstButtonReturn else {done(nil,nil);return}
             let entered=field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
             field.stringValue=""
-            let key=entered.isEmpty ? DeepSeekCredential.read() : entered
+            let key:String?
+            do {key=entered.isEmpty ? try APIKeyFile.shared.read("deepseek") : entered}
+            catch {done(nil,"无法读取本机密钥配置，请检查 config.json。");return}
             guard let key=key, let req=DigestAPI.request(records,key:key) else {
                 done(nil,"未取得有效的密钥，请输入 DeepSeek API Key。");return
             }
@@ -155,9 +205,11 @@ enum DigestAPI {
                 else {result=DigestAPI.parse(status:(response as? HTTPURLResponse)?.statusCode ?? 0,data:data)}
                 DispatchQueue.main.async {
                     self?.task=nil
-                    if save && result.0 != nil && !DeepSeekCredential.save(key) {
-                        done(result.0,"整理完成，但钥匙串未能保存密钥。")
-                    } else {done(result.0,result.1)}
+                    if save && result.0 != nil {
+                        do {try APIKeyFile.shared.set(key,for:"deepseek")}
+                        catch {done(result.0,"整理完成，但本机配置未能保存密钥。");return}
+                    }
+                    done(result.0,result.1)
                 }
             }
             task?.resume()
@@ -167,7 +219,16 @@ enum DigestAPI {
     }
 }
 
-// The WebView receives neither Keychain contents nor raw HTTP errors. A different base
+@MainActor private final class APIKeyField:NSSecureTextField {
+    // Clipboard access only follows the user's explicit paste action.
+    @objc func pasteKey(_ sender:NSButton) {
+        window?.makeFirstResponder(self)
+        selectText(nil)
+        currentEditor()?.paste(sender)
+    }
+}
+
+// The WebView receives neither credentials nor raw HTTP errors. A different base
 // URL selects a different credential, even when two services share the same host.
 struct SeminarAPI {
     let base:String
@@ -190,32 +251,56 @@ struct SeminarAPI {
         base=value
         official=false
     }
-    var credential:[String:Any] {
-        if official {return DeepSeekCredential.item}
-        return [kSecClass as String:kSecClassGenericPassword,
-                kSecAttrService as String:"local.tongzhuo.Desk.agent",
-                kSecAttrAccount as String:base]
+    var credential:String {official ? "deepseek":base}
+
+    func keyStatus(in file:APIKeyFile = .shared) -> String {
+        do {return try file.read(credential)==nil ? "missing":"saved"}
+        catch {return "failed"}
     }
     @MainActor func edit(_ window:NSWindow,done:@escaping (String)->Void) {
+        let status=keyStatus()
+        guard status != "failed" else {done(status);return}
+        let saved=status=="saved"
         let alert=NSAlert()
-        alert.messageText=official ? "DeepSeek API Key" : "自定义 API Key"
-        alert.informativeText="请确认请求地址可信。密钥将保存在 macOS 钥匙串中，仅用于下方地址。\n\n"+base
-        let field=NSSecureTextField(frame:NSRect(x:0,y:0,width:340,height:26))
-        field.placeholderString="输入新的 API Key"
-        alert.accessoryView=field
-        alert.window.initialFirstResponder=field
-        alert.addButton(withTitle:"保存密钥")
+        alert.messageText=(official ? "DeepSeek":"自定义")+" API Key"
+        alert.informativeText=(saved ? "本机已有密钥。输入新密钥即可替换。":"保存一次即可，重启和更新后继续使用。") +
+            "\n密钥明文保存在本机 config.json，仅用于以下地址。\n\n"+base
+        let view=NSView(frame:NSRect(x:0,y:0,width:358,height:32))
+        let field=APIKeyField(frame:NSRect(x:0,y:3,width:284,height:26))
+        field.placeholderString=saved ? "留空保留原密钥":"输入 API Key"
+        field.setAccessibilityLabel(alert.messageText)
+        let paste=NSButton(title:"粘贴",target:field,action:#selector(APIKeyField.pasteKey(_:)))
+        paste.frame=NSRect(x:288,y:0,width:70,height:32)
+        view.addSubview(field)
+        view.addSubview(paste)
+        alert.accessoryView=view
+        alert.addButton(withTitle:saved ? "更新密钥":"保存密钥")
         alert.addButton(withTitle:"取消")
-        alert.addButton(withTitle:"移除密钥")
+        if saved {alert.addButton(withTitle:"移除密钥")}
+        alert.window.initialFirstResponder=field
         alert.beginSheetModal(for:window) { answer in
-            if answer == .alertThirdButtonReturn {
-                done(DeepSeekCredential.remove(credential) ? "removed":"failed")
-            } else if answer == .alertFirstButtonReturn {
-                let key=field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
-                guard (1...2048).contains(key.utf8.count),key.utf8.allSatisfy({$0>32 && $0<127}) else {done("invalid");return}
-                done(DeepSeekCredential.save(key,to:credential) ? "saved":"failed")
-            } else {done("cancelled")}
+            defer {field.stringValue=""}
+            if answer == .alertThirdButtonReturn && saved {
+                let confirm=NSAlert()
+                confirm.messageText="移除本机保存的 API Key？"
+                confirm.informativeText="只影响 "+base+"，不会撤销服务商的密钥。"
+                confirm.addButton(withTitle:"取消")
+                confirm.addButton(withTitle:"移除密钥")
+                confirm.beginSheetModal(for:window) { choice in
+                    guard choice == .alertSecondButtonReturn else {done("cancelled");return}
+                    do {try APIKeyFile.shared.set(nil,for:credential);done("removed")}
+                    catch {done("failed")}
+                }
+                return
+            }
+            guard answer == .alertFirstButtonReturn else {done("cancelled");return}
+            let key=field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+            if saved && key.isEmpty {done("unchanged");return}
+            guard APIKeyFile.valid(key) else {done("invalid");return}
+            do {try APIKeyFile.shared.set(key,for:credential);done("saved")}
+            catch {done("failed")}
         }
+        alert.window.makeFirstResponder(field)
     }
     func request(model:String,prompt:String?,key:String?) -> URLRequest? {
         guard let url=URL(string:base+(prompt==nil ? "/models":"/chat/completions")),
@@ -259,7 +344,9 @@ struct SeminarAPI {
         }
         guard let data=try? JSONSerialization.jsonObject(with:FileHandle.standardInput.readDataToEndOfFile()) as? [String:Any],
               let service=SeminarAPI(data),let model=data["model"] as? String else {write(["state":"model"]);return}
-        let key=DeepSeekCredential.read(service.credential)
+        let key:String?
+        do {key=try APIKeyFile.shared.read(service.credential)}
+        catch {write(["state":"config"]);return}
         if service.official && key==nil {write(["state":"key"]);return}
         let prompt=data["prompt"] as? String
         guard let req=service.request(model:model,prompt:prompt,key:key) else {write(["state":"model"]);return}

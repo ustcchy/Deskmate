@@ -5,7 +5,7 @@ import Foundation
 import Darwin
 
 #if DESK_TEST
-private let testHome = Bundle.main.bundleURL.deletingLastPathComponent()
+let testHome = Bundle.main.bundleURL.deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent()
 private let testRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
     testHome.lastPathComponent, isDirectory:true)
@@ -204,9 +204,20 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         case "agent-console":
             NSWorkspace.shared.open(URL(string:"https://platform.deepseek.com/api_keys")!)
             replyHandler(["ok":true],nil)
+        case "agent-key-status":
+            guard let service=SeminarAPI(data) else {replyHandler(["status":"invalid"],nil);return}
+            replyHandler(["status":service.keyStatus()],nil)
         case "agent-key":
             guard let service=SeminarAPI(data) else {replyHandler(["error":"请先填写有效的 API 地址。"],nil);return}
             service.edit(window){status in replyHandler(["status":status],nil)}
+            #if DESK_TEST
+            // Exercise the real secure sheet and native persistence in an isolated test home.
+            if service.official,let sheet=window.attachedSheet,
+               let field=sheet.initialFirstResponder as? NSSecureTextField {
+                field.stringValue="mock-trio-native"
+                window.endSheet(sheet,returnCode:.alertFirstButtonReturn)
+            }
+            #endif
         case "deepseek":
             guard !busySaving,!organizer.busy,let room=data["room"] as? String,let ids=data["ids"] as? [Int] else {
                 replyHandler(["error":"请先完成当前整理或导出。"],nil);return
@@ -424,6 +435,17 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         const next=await desk.postMessage({action:'sync'});
         if(!next.rooms.some(r=>r.seminar_state==='planning')||next.seminarPreferences.mode!=='seminar')
             throw Error('separate seminar state not saved');
+        document.querySelector('#meeting [data-action=m-settings]').click();
+        await waitFor(()=>idle()&&!!document.querySelector('[data-page-link=agents]'));
+        document.querySelector('[data-page-link=agents]').click();
+        await waitFor(()=>get('m-key-deepseek').dataset.state==='missing');
+        get('m-agent-deepseek').querySelector('[data-action=m-api-key]').click();
+        await waitFor(()=>idle()&&get('m-key-deepseek').dataset.state==='saved');
+        const keyState=await desk.postMessage({action:'agent-key-status',provider:'deepseek'});
+        if(keyState.status!=='saved'||Object.keys(keyState).length!==1)
+            throw Error('expected only a saved flag from native credential storage');
+        document.querySelector('#modal [data-action=cancel]').click();
+        await waitFor(()=>idle()&&!get('modal').open);
         document.querySelector('#m-intro [data-action=m-members]').click();
         await waitFor(()=>!!get('m-read-chair'));
         if(get('m-read-chair').checked||get('m-read-scribe'))throw Error('unexpected default history');
@@ -491,6 +513,9 @@ final class DeskDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
     func webView(_ view:WKWebView,didFinish navigation:WKNavigation!){
         DispatchQueue.main.asyncAfter(deadline:.now()+0.75){[self] in
             if FileManager.default.fileExists(atPath:testRoot.appendingPathComponent("switching").path) {
+                if FileManager.default.fileExists(atPath:APIKeyFile.shared.directory.path) {
+                    precondition((try? APIKeyFile.shared.read("deepseek"))=="mock-trio-native")
+                }
                 checkRestart()
                 return
             }

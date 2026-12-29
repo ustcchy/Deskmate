@@ -19,7 +19,17 @@ async function fixtureReady(){
   bridge=spawn('/usr/bin/python3',['-I',path.join(__dirname,'fixture.py'),root],{stdio:['pipe','pipe','inherit']});
   readline.createInterface({input:bridge.stdout}).on('line',(line)=>responseQueue.shift()(JSON.parse(line)));
 }
+const savedAPIKeys=new Set();
+let nextKeyAction='saved';
 async function native(data){
+  if(['agent-key-status','agent-key'].includes(data.action)){
+    assert.deepEqual(Object.keys(data).sort(),['action','base','provider']);
+    const id=data.provider==='deepseek'?'deepseek':data.base;
+    if(data.action==='agent-key-status')return {status:savedAPIKeys.has(id)?'saved':'missing'};
+    if(nextKeyAction==='removed')savedAPIKeys.delete(id);
+    if(nextKeyAction==='saved')savedAPIKeys.add(id);
+    return {status:nextKeyAction};
+  }
   if(data.action==='seminar'&&['check_gemini','check_agent'].includes(data.op)){
     geminiCheck={state:'network',at:Date.now()};
     return {ok:true};
@@ -338,7 +348,30 @@ async function main(){
     const cards=await page.locator('.m-agent-card').evaluateAll(items=>items.map(el=>el.getBoundingClientRect().toJSON()));
     assert(cards[0].left>agents.x+agents.width&&cards.every((c,i)=>c.top===cards[0].top&&(!i||c.left>cards[i-1].right)));
     assert(cards[3].right<=(await $('.m-form-scroll').boundingBox()).x+(await $('.m-form-scroll').boundingBox()).width);
+    assert.match(await $('#m-cap-codex').inputValue(),/对照实验.*代码/);
+    assert.match(await $('#m-cap-gemini').inputValue(),/跨领域.*新假设/);
+    assert.match(await $('#m-cap-deepseek').inputValue(),/反例/);
+    assert.equal(await $('#m-cap-custom').inputValue(),'');
+    assert(await page.locator('.m-agent-card textarea').evaluateAll(items=>items.every(el=>el.scrollHeight<=el.clientHeight+1)));
+    const deepKey='#m-agent-deepseek [data-action=m-api-key]';
+    const waitKey=(provider,state)=>page.waitForFunction(([provider,state])=>
+      document.getElementById('m-key-'+provider)?.dataset.state===state,[provider,state]);
+    await waitKey('deepseek','missing');
+    assert.equal(await $(deepKey).innerText(),'设置 API Key');
+    await click(deepKey);await waitKey('deepseek','saved');
+    assert.equal(await $(deepKey).innerText(),'更换 API Key');
+    assert.equal(await $('#m-status-deepseek').innerText(),'连接待检查');
     await snap('trio-agents');
+    await click('#modal [data-action=cancel]');
+    await page.reload();await $('#m-intro h1').waitFor();
+    await click('[data-action=m-settings]');await click('[data-page-link=agents]');
+    await waitKey('deepseek','saved');
+    for(const action of ['cancelled','unchanged','failed','invalid']){
+      nextKeyAction=action;await click(deepKey);await waitKey('deepseek','saved');
+      if(['failed','invalid'].includes(action))assert(await $('#modal-error').isVisible());
+    }
+    nextKeyAction='removed';await click(deepKey);await waitKey('deepseek','missing');
+    nextKeyAction='saved';await click(deepKey);await waitKey('deepseek','saved');
     await resize(390,720);await snap('trio-agents-narrow');
     assert(await $('.m-agent-grid').evaluate(el=>el.scrollWidth>el.clientWidth));
     await $('#m-api-label').scrollIntoViewIfNeeded();
@@ -347,6 +380,11 @@ async function main(){
     await resize(1440,900);
     await $('#m-api-label').fill('Qwen');await $('#m-api-url').fill('https://example.com/v1');
     await $('#m-api-model').fill('model-2');
+    await click('#m-agent-custom [data-action=m-api-key]');
+    await waitKey('custom','saved');
+    await $('#m-api-url').fill('https://other.example/v1');await waitKey('custom','missing');
+    await $('#m-api-url').fill('https://example.com/v1');await waitKey('custom','saved');
+    assert.equal(await $('#m-key-deepseek').innerText(),'密钥已保存');
     await click('[data-page-link=general]');await $('#m-provider-b').selectOption('custom');
     await $('#m-provider-a').selectOption('deepseek');
     assert(!await $('#m-history-b').count());assert(!await $('#m-command-a').count());

@@ -20,7 +20,7 @@
 ## 账号与数据
 
 - **Codex** 使用 ChatGPT.app 随附的 CLI 和应用独立的登录目录。**Gemini** 需要本机已安装 [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli)（`agy`）。Trio 不安装该客户端。检查连接不会发起模型对话。
-- **DeepSeek** 提供[开放平台](https://platform.deepseek.com/api_keys)登录入口，通过 API Key 调用。**自定义 API** 支持 OpenAI 兼容的 Chat Completions，可填写名称、基础 URL、模型 ID 和密钥。密钥保存在 macOS 钥匙串。
+- **DeepSeek** 提供[开放平台](https://platform.deepseek.com/api_keys)登录入口，通过 API Key 调用。**自定义 API** 支持 OpenAI 兼容的 Chat Completions，可填写名称、基础 URL、模型 ID 和密钥。密钥单独保存在本机 `~/Library/Application Support/Trio/config.json`（明文），重启和更新后沿用。请勿分享这个文件。旧版用户需在新版首次输入一次。
 - 对应消息会发给所选服务，可能产生费用。只有信任服务时才选择它。API 成员只接收分配给本场角色的对话材料，无本地搜索、命令或跨会话历史工具。
 - 本地数据库保存在 `~/Library/Application Support/Tongzhuo/`。旧独立版沿用 `Tongzhuo-Preview/`，两个库不会自动合并。请勿分享本机数据目录、凭据或草稿。
 

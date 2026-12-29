@@ -114,6 +114,10 @@ if [[ ! -f "$state/updated" || "$(<"$state/updated")" != "$next" ]]; then
   [[ ! -f "$state/updated" ]] || cat "$state/updated"
   exit 1
 fi
+if [[ $# == 0 ]]; then
+  [[ -f "$testdir/Library/Application Support/Trio/config.json" ]]
+  print "PASS simulated DeepSeek key via secure sheet, status-only WebKit reply, retained after upgrade"
+fi
 if [[ "${1:-}" == --from-2.7 ]]; then
   [[ -d "$app" && -d "$new" && -f "$installed/.releases/$next" ]]
   print "Native migration $version -> $next, restored room in Applications, legacy copy preserved"

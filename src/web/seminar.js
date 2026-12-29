@@ -100,19 +100,48 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    checks=response.agentChecks||{};
    refreshChecks();
  }
+ // The native sheet owns the API key. Only its presence crosses into the page.
+ function keyTarget(provider){
+   return {provider,base:provider==='custom'?$('m-api-url').value.trim():''};
+ }
+ function paintKey(provider,state){
+   const el=$('m-key-'+provider);
+   if(!el)return;
+   el.dataset.state=state;
+   el.textContent=({saved:'密钥已保存',missing:provider==='deepseek'?'未设置密钥':'密钥可选',
+     failed:'配置读取失败',invalid:'请检查地址'})[state]||'';
+   const button=qs('[data-action=m-api-key]',$('m-agent-'+provider));
+   const label=state==='saved'?'更换 API Key':'设置 API Key';
+   button.innerHTML=ic('lock')+label;
+   button.setAttribute('aria-label',providers[provider]+' · '+label);
+ }
+ async function checkKey(provider){
+   const el=$('m-key-'+provider);
+   if(!el)return;
+   const target=keyTarget(provider),request=Symbol();
+   el.request=request;
+   if(provider==='custom'&&!target.base)return paintKey(provider,'missing');
+   let state;
+   try{state=(await api('agent-key-status',target)).status}catch{state='failed'}
+   if(el.request===request&&el===$('m-key-'+provider)&&keyTarget(provider).base===target.base)paintKey(provider,state);
+ }
+ const resetChecks={};
  function refreshChecks(){
    for(const k in providers){
      const el=$('m-status-'+k);
      if(!el)continue;
      const result=checks[k];
      const state=result?.state;
-     if(el.dataset.hold&&state!=='checking'&&String(result?.at||0)===el.dataset.hold)continue;
-     delete el.dataset.hold;
+     const reset=resetChecks[k];
+     if(reset&&state!=='checking'&&reset.at===(result?.at||0)){
+       el.dataset.state='';el.textContent=reset.label;continue;
+     }
+     delete resetChecks[k];
      el.dataset.state=state||'';
      el.textContent=({checking:'正在检查…',pending:'等待浏览器登录…',network:'连接中断，请检查网络或代理',
        ready:isNative(k)?'登录验证通过':'连接正常，已找到模型',login:isNative(k)?'需要重新登录':'请检查 API Key 与权限',
-       key:'请设置 API Key',model:'请核对模型名和 API 地址',balance:'账户余额不足',busy:'请求频繁，请稍后再试',
-       redirect:'已拒绝重定向，请填写最终地址',unavailable:k==='gemini'?'未找到 agy，请选择本机 CLI':'未找到客户端',unknown:'验证未完成，请检查服务或网络'})[state]||'尚未检查';
+       key:'请设置 API Key',config:'本机配置无法读取，请检查 config.json',model:'请核对模型名和 API 地址',balance:'账户余额不足',busy:'请求频繁，请稍后再试',
+       redirect:'已拒绝重定向，请填写最终地址',unavailable:k==='gemini'?'未找到 agy，请选择本机 CLI':'未找到客户端',unknown:'验证未完成，请检查服务或网络'})[state]||(isNative(k)?'尚未检查':'连接待检查');
      for(const b of qa('button[data-provider="'+k+'"]',modal))b.disabled=['checking','pending'].includes(state);
    }
  }
@@ -781,19 +810,20 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    function providerPanel(k){
      const custom=k==='custom',native=isNative(k),p=agents[k];
      const hint={codex:'使用 ChatGPT 自带的 Codex，检查时读取账户额度。',gemini:'使用本机的 Antigravity CLI（agy）。',
-       deepseek:'在开放平台创建密钥，再回到这里设置 API Key。',custom:'使用兼容 OpenAI 的接口，密钥可选。'}[k];
+       deepseek:'保存一次，重启和更新后自动沿用。',custom:'兼容 OpenAI 的接口，密钥按地址单独保存。'}[k];
      const control=(op,key,label)=>action(op,key,label,'btn subtle',`data-provider="${k}" aria-label="${providers[k]} · ${label}"`);
      return `<section id="m-agent-${k}" class="m-agent-card">
-       <h3>${providers[k]}<span id="m-status-${k}" aria-live="polite"></span></h3><p class="m-muted">${hint}</p>
+       <h3><b>${providers[k]}${native?'':`<small class="m-key-status" id="m-key-${k}" aria-live="polite"></small>`}</b>
+         <span id="m-status-${k}" aria-live="polite"></span></h3><p class="m-muted">${hint}</p>
        <div class="m-account">${native?control('login','user','登录'):custom?'':control('console','user','登录开放平台')}
        ${k==='gemini'?control('choose-agy','settings','选择 agy'):''}${native?'':control('api-key','lock','设置 API Key')}${control('check','plug','检查连接')}</div>
-       ${field('m-cap-'+k,'默认能力','适合承担的任务',p.specialty,true)}
+       ${field('m-cap-'+k,'默认能力',custom?'':'适合承担的任务',p.specialty,true)}
        ${custom?`<div class="m-connection-fields">${field('m-api-label','名称','例如 Qwen',p.label)+field('m-api-model','模型','模型 ID',p.model)+field('m-api-url','基础地址','https://example.com/v1',p.url)}</div>`:''}
        </section>`;
    }
    const nav=local?'':`<nav class="m-config-nav" aria-label="全局设置"><button type="button" data-page-link="general" aria-pressed="true">${ic('settings')}通用</button><button type="button" data-page-link="agents" aria-pressed="false">${ic('plug')}模型与连接</button></nav>`;
    const devices=local?'':`<section data-page="agents" hidden><div class="m-agent-grid" tabindex="0" role="region" aria-label="模型与连接，可左右滚动">${Object.keys(providers).map(providerPanel).join('')}</div>
-     <p class="m-muted m-privacy">默认能力会用于新研讨。API 检查查询 /models，密钥保存在系统钥匙串。选入研讨后，相关内容会发往该服务，可能产生费用。</p></section>`;
+     <p class="m-muted m-privacy">密钥单独保存到本机 config.json（明文），更新后沿用。检查连接时仅查询 /models。参与研讨时，相关内容会发送给所选服务，可能产生费用。</p></section>`;
    dialog({title:local?'本场成员与分工':'全局设置',icon:local?'people':'settings',wide:true,cancel:'取消',ok:local?'应用到本场':'保存设置',
      content:`<div class="m-config-shell">${nav}<div class="m-form-scroll">
        <section data-page="general"><p class="m-muted m-config-tip">${local?'仅在本场生效。首次发言后成员固定。':'选择新研讨的默认成员。登录和默认能力在「模型与连接」中调整。'}</p>
@@ -844,10 +874,16 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
      $('m-experiments').onchange=()=>{$('m-gpu').disabled=!$('m-experiments').checked};
      for(const k of Object.keys(agents))$('m-cap-'+k).maxLength=240;
      for(const [k,len] of Object.entries({url:512,model:160,label:24}))$('m-api-'+k).maxLength=len;
+     let addressTimer;
      for(const k of ['url','model'])$('m-api-'+k).oninput=()=>{
-       const tag=$('m-status-custom');
-       tag.dataset.hold=String(checks.custom?.at||0);
-       tag.dataset.state='';tag.textContent='配置已更改，请检查连接';
+       resetChecks.custom={at:checks.custom?.at||0,label:'配置已更改，请检查连接'};
+       refreshChecks();
+       if(k==='url'){
+         clearTimeout(addressTimer);
+         const el=$('m-key-custom');
+         el.request=null;paintKey('custom','');
+         addressTimer=setTimeout(()=>{if(el.isConnected)checkKey('custom')},300);
+       }
      };
      for(const button of qa('[data-page-link]',modal))button.onclick=()=>{
        collect();headings();
@@ -855,6 +891,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
        for(const link of qa('[data-page-link]',modal))link.setAttribute('aria-pressed',String(link===button));
        for(const s of qa('[data-page]',modal))s.hidden=s.dataset.page!==button.dataset.pageLink;
        area.scrollTop=0;$('modal-error').hidden=true;
+       if(button.dataset.pageLink==='agents'){checkKey('deepseek');checkKey('custom')}
      };
      refreshChecks();
    }
@@ -963,18 +1000,24 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
     }
     case 'console':return api('agent-console');
     case 'api-key':{
-      const result=await api('agent-key',{provider:ds.provider,base:$('m-api-url').value.trim()});
-      if(['invalid','failed'].includes(result.status))throw Error('未能保存，请检查密钥格式与钥匙串权限。');
-      if(result.status!=='cancelled'){
-        const tag=$('m-status-'+ds.provider);
-        tag.dataset.hold=String(checks[ds.provider]?.at||0);
-        tag.dataset.state='';tag.textContent=result.status==='saved'?'已保存，请检查连接':'已移除密钥';
-      }
+      const provider=ds.provider,el=$('m-key-'+provider);
+      el.request=null;$('modal-error').hidden=true;
+      const result=await api('agent-key',keyTarget(provider));
+      if(!el.isConnected)return;
+      if(result.status==='invalid')throw Error('请输入完整的 API Key，不要包含空格或换行。');
+      if(result.status==='failed')throw Error('无法保存。请检查本机 config.json 的格式、文件权限和可用磁盘空间。');
+      if(['saved','removed'].includes(result.status)){
+        const saved=result.status==='saved';
+        resetChecks[provider]={at:checks[provider]?.at||0,label:saved?'连接待检查':'已移除密钥'};
+        paintKey(provider,saved?'saved':'missing');
+        refreshChecks();
+      }else await checkKey(provider);
       return;
     }
     case 'login':case 'check':{
       const provider=ds.provider;
-      delete $('m-status-'+provider).dataset.hold;
+      delete resetChecks[provider];
+      if(!isNative(provider))checkKey(provider);
       await call(op==='login'?'login_agent':'check_agent',{provider,base:provider==='custom'?$('m-api-url').value.trim():'',
         model:provider==='custom'?$('m-api-model').value.trim():'deepseek-flash'});
       await sync();return;

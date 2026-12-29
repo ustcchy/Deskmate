@@ -28,7 +28,7 @@ def check_transport(resources):
             self.end_headers()
             self.wfile.write(encoded)
         def do_GET(self):
-            events.append((self.path,'Authorization' in self.headers))
+            events.append((self.path,self.headers.get('Authorization')=='Bearer loopback-test','Authorization' in self.headers))
             self.reply(dict(data=[dict(id='demo')]))
         def do_POST(self):
             payload=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -45,7 +45,18 @@ def check_transport(resources):
             assert api_agents.request('custom',base,'demo')==dict(state='ready')
             answer=api_agents.request('custom',base,'demo','完全模拟')
             assert answer['text']=='本机确认' and answer['usage']['total_tokens']==8 and 'private' not in str(answer)
-            assert events==[('/v1/models',False),('/v1/chat/completions','demo',[dict(role='user',content='完全模拟')])]
+            assert events==[('/v1/models',False,False),('/v1/chat/completions','demo',[dict(role='user',content='完全模拟')])]
+            path=Path.home()/'Library/Application Support/Trio/config.json'
+            assert Path.home().name.startswith('trio-package-') and not path.exists()
+            path.parent.mkdir(exist_ok=True,parents=True,mode=0o700)
+            path.write_text(json.dumps({'apiKeys':{base:'loopback-test'}}))
+            assert api_agents.request('custom',base,'demo')==dict(state='ready')
+            assert events[-1]==('/v1/models',True,True)
+            path.write_text('{bad')
+            count=len(events)
+            assert api_agents.request('custom',base,'demo')==dict(state='config')
+            assert len(events)==count
+            path.unlink()
         finally:
             local.shutdown()
             worker.join()

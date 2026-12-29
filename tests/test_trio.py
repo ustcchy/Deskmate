@@ -141,6 +141,42 @@ class Trio(unittest.TestCase):
         self.assertEqual(next(r['title'] for r in self.snapshot()['rooms'] if r['id']==self.rid),'实验与误差分析')
         self.assertTrue(self.snapshot()['messages'][-1]['body'].startswith('@Gemini'))
 
+    def test_new_specialties_upgrade_preferences_only(self):
+        config=self.view()['config']
+        for key in ('codex','gemini','deepseek','custom'):
+            config['agents'][key]['specialty']=api_agents.PREVIOUS_DEFAULTS[key]
+        config['agents']['codex']['specialty']='我指定的能力'
+        config['people']['a']['specialty']='我指定的能力'
+        config['people']['b']['specialty']=api_agents.PREVIOUS_DEFAULTS['gemini']
+        with self.st.db(True) as db:
+            db.execute('UPDATE seminar_preferences SET config=?',(json.dumps(config),))
+            db.execute('UPDATE seminars SET config=? WHERE room=?',(json.dumps(config),self.rid))
+        newer=self.st.snapshot(self.s.create())['seminar']['config']
+        self.assertEqual(self.view()['config'],config)
+        self.assertEqual(newer['agents']['codex']['specialty'],'我指定的能力')
+        self.assertEqual(newer['people']['a']['specialty'],'我指定的能力')
+        self.assertIn('跨领域',newer['people']['b']['specialty'])
+        self.assertIn('反例',newer['agents']['deepseek']['specialty'])
+        self.assertEqual(newer['agents']['custom']['specialty'],'')
+        newer['agents']['custom']['specialty']=api_agents.PREVIOUS_DEFAULTS['custom']
+        self.op('defaults',config=newer)
+        self.assertEqual(self.st.snapshot(self.s.create())['seminar']['config'],newer)
+
+    def test_chair_sees_default_strengths_and_custom_can_be_blank(self):
+        self.op('send',body='安排验证')
+        chair=self.get('chair')
+        for engine in ('codex','gemini'):
+            self.assertIn(api_agents.DEFAULTS[engine],prompt(chair))
+        self.op('defaults',config=dict(agents=dict(custom=dict(model='demo',url='https://example.com/v1')),
+                                        people={'b':dict(provider='custom',specialty='')}))
+        self.rid=self.s.create()
+        self.assertEqual(self.view()['config']['people']['b']['specialty'],'')
+        self.op('send',body='研讨')
+        self.assertIn('专长为空时按议题需要安排',prompt(self.get('chair')))
+        for key in ('deepseek','codex','gemini'):
+            with self.assertRaises(DeskError):
+                api_agents.profiles({key:{'specialty':''}})
+
     def test_abilities_room_overrides_and_privacy(self):
         agents=api_agents.profiles(dict(codex=dict(specialty='建模'),custom=dict(url='https://example.com/v1',
             label='Qwen',model='org/test-model',specialty='核验')))

@@ -2,7 +2,56 @@ import Foundation
 
 @main
 struct DigestChecks {
+    static func checkLocalKeys() throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
+        defer {try? FileManager.default.removeItem(at:root)}
+        let store=APIKeyFile(home:root)
+        let official=SeminarAPI(["provider":"deepseek"])!
+        let first=SeminarAPI(["provider":"custom","base":"https://example.com/v1/"])!
+        let normalized=SeminarAPI(["provider":"custom","base":"https://example.com/v1/chat/completions"])!
+        let second=SeminarAPI(["provider":"custom","base":"https://example.com/v2"])!
+        let other=SeminarAPI(["provider":"custom","base":"https://api.deepseek.com"])!
+        let file=store.directory.appendingPathComponent("config.json")
+        precondition(official.keyStatus(in:store)=="missing")
+        precondition(!FileManager.default.fileExists(atPath:file.path))
+        try store.set("mock-one",for:official.credential)
+        let perms=try FileManager.default.attributesOfItem(atPath:file.path)
+        let dir=try FileManager.default.attributesOfItem(atPath:store.directory.path)
+        precondition(perms[.posixPermissions] as? Int == 0o600)
+        precondition(dir[.posixPermissions] as? Int == 0o700)
+        let reload=APIKeyFile(home:root)
+        precondition(official.keyStatus(in:reload)=="saved" && other.keyStatus(in:reload)=="missing")
+        try reload.set("mock-two",for:first.credential)
+        try reload.set("mock-three",for:official.credential)
+        precondition((try! store.read(official.credential))=="mock-three")
+        precondition((try! store.read(normalized.credential))=="mock-two")
+        precondition(second.keyStatus(in:store)=="missing")
+        for bad in ["","a b","a\nb",String(repeating:"a",count:2049)] {
+            do {try store.set(bad,for:official.credential);preconditionFailure("accepted invalid key")}
+            catch APIKeyFile.Failure.invalid {}
+        }
+        precondition((try! store.read(official.credential))=="mock-three")
+        try store.set(nil,for:first.credential)
+        precondition(first.keyStatus(in:reload)=="missing" && official.keyStatus(in:reload)=="saved")
+        try FileManager.default.setAttributes([.posixPermissions:0o644],ofItemAtPath:file.path)
+        precondition(official.keyStatus(in:store)=="failed")
+        try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)
+        let invalid=Data("{bad".utf8)
+        try invalid.write(to:file)
+        precondition(official.keyStatus(in:store)=="failed")
+        do {try store.set("mock",for:official.credential);preconditionFailure("overwrote malformed config")} catch {}
+        precondition((try! Data(contentsOf:file))==invalid)
+        let target=root.appendingPathComponent("unrelated")
+        try FileManager.default.moveItem(at:file,to:target)
+        try FileManager.default.createSymbolicLink(at:file,withDestinationURL:target)
+        do {try store.set("mock",for:official.credential);preconditionFailure("followed link")} catch {}
+        precondition((try! Data(contentsOf:target))==invalid)
+        print("PASS private config permissions, restart, independent endpoints, replacement, removal and malformed file handling")
+    }
+
     static func main() throws {
+        try checkLocalKeys()
         let records:[[String:Any]]=[["seq":3,"body":"公开内容","speaker":"Codex B"]]
         let key="only-a-local-test"
         guard let request=DigestAPI.request(records,key:key),
