@@ -1,10 +1,10 @@
-# Trio 5.0
+# Trio 5.0.1
 
 一位主持人，两位研究搭档。先商量议程，再独立调研、交叉核验，最后交给你一份能回到原文的报告。记录员只整理公开发言。
 
 **[下载 Windows x64 版（ZIP）](https://github.com/ustcchy/Trio/releases/latest/download/Trio-Windows-x64.zip)**　[Windows 安装与登录](docs/Windows.md)　[发行说明与校验值](https://github.com/ustcchy/Trio/releases/latest)
 
-适用于 **Windows 10 / 11 x64**。完整解压后双击 `Trio 5.0\Trio.exe`，无需另装 Python。需要 .NET Framework 4.8 和 WebView2 Evergreen。首版由 Mac 交叉编译，尚未在 Windows 实机上验证，未做发布者签名。可按[说明](docs/Windows.md#数据与更新)运行离线自检。
+适用于 **Windows 10 / 11 x64**。完整解压后双击 `Trio 5.0.1\Trio.exe`，无需另装 Python。需要 .NET Framework 4.8 和 WebView2 Evergreen。Windows 版由 Mac 交叉编译，尚未在 Windows 实机上验证，未做发布者签名。可按[说明](docs/Windows.md#数据与更新)运行离线自检。
 
 **[下载 Mac 版（DMG）](https://github.com/ustcchy/Trio/releases/latest/download/Trio-macOS-arm64.dmg)**　[Mac 安装与登录](安装说明.md)　[研讨指南](docs/主持人研讨.md)
 

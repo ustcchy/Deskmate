@@ -1,6 +1,5 @@
 """Publish only previously compiled, verified release assets for an existing public tag."""
 import json
-import os
 from pathlib import Path
 import plistlib
 import re
@@ -10,6 +9,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import windows
 from share import ROOT, OUTPUT, APP_IMAGES, ASSETS, verify
 from updater import INDEX_NAME, REPO
 
@@ -53,21 +53,17 @@ def publish():
     title, _, changes = sections[1].strip().partition('\n')
     gh = shutil.which('gh') or str(Path.home() / '.local/bin/gh')
     with tempfile.TemporaryDirectory(prefix='trio-release-') as tmp:
-        manifest = verify()
+        manifest = verify(OUTPUT)
+        archive, checksum = windows.release(windows.OUTPUT, version)
         index = Path(tmp) / INDEX_NAME
         index.write_text(json.dumps(release_index(version, head), separators=(',', ':')))
         base = f'https://github.com/{REPO}/releases/download/{tag}/'
         checks = '\n'.join(f'- `{name}`  `{manifest["assets"][name]["sha256"]}`' for name in APP_IMAGES)
-        assets = [str(OUTPUT/name) for name in ASSETS]
-        windows_note = ''
-        if os.environ.get('TRIO_WINDOWS_RELEASE_DIR'):
-            import windows
-            archive, checksum = windows.release(windows.OUTPUT, version)
-            assets.append(str(archive))
-            checks += f'\n- `{archive.name}`  `{checksum}`'
-            windows_note = (f'**[Windows 10 / 11 x64 · ZIP]({base}{archive.name})**　'
-                            f'[安装与登录](https://github.com/{REPO}/blob/{tag}/docs/Windows.md)\n\n'
-                            '全部解压后打开 Trio.exe，需 .NET Framework 4.8 和 WebView2。Windows 包未做发布者代码签名。\n\n')
+        assets = [str(OUTPUT/name) for name in ASSETS] + [str(archive)]
+        checks += f'\n- `{archive.name}`  `{checksum}`'
+        windows_note = (f'**[Windows 10 / 11 x64 · ZIP]({base}{archive.name})**　'
+                        f'[安装与登录](https://github.com/{REPO}/blob/{tag}/docs/Windows.md)\n\n'
+                        '全部解压后打开 Trio.exe，需 .NET Framework 4.8 和 WebView2。Windows 包未做发布者代码签名。\n\n')
         notes = (windows_note + f'**[下载 Trio {version} · Mac 安装包（DMG）]({base}{ASSET})**\n\n'
                  '适用于 Apple 芯片的 Mac，需 macOS 13 或更新版本。双击 DMG，把 **Trio.app** 拖到「应用程序」，'
                  '推出磁盘映像，再从「应用程序」打开。无需编译。如需 Gemini，请先准备本机 Antigravity CLI（agy）。\n\n'

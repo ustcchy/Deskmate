@@ -172,6 +172,42 @@ def plan_patch(base,patch):
     return plan
 
 
+def stage_actions(agenda):
+    """Recognize the older draft → rounds → report format, never arbitrary agenda items."""
+    if not agenda or not re.match(r'^(?:独立调研|独立初稿|初稿)',agenda[0].strip()):
+        return []
+    # Check the whole sequence. A multi-topic plan can also contain a round or a report.
+    final=bool(re.match(r'^(?:主持人)?(?:总结|汇总|最终报告|撰写报告)',agenda[-1].strip()))
+    rounds=agenda[1:-1] if final else agenda[1:]
+    discussion=r'^(?:第\s*[0-9一二三四五六七八九十百]+\s*轮|交叉讨论|交叉核验)'
+    if not rounds or not all(re.match(discussion,s.strip()) for s in rounds):
+        return []
+    return ['discuss']*len(rounds)+(['finish'] if final else [])
+
+
+def next_stage(plan):
+    actions=stage_actions(plan['agenda'])
+    index=plan['index']
+    if index<=len(actions):
+        return dict(action=actions[index-1],index=index+1)
+
+
+TOPIC_ERROR='更换研究问题需重新安排独立调研。同一题继续讨论或收尾时请保留原议程和序号。'
+LEGACY_TOPIC_ERROR='切换议题需要重新布置独立调研。'
+
+
+def live_plan(base,patch,action,schedule):
+    plan=plan_patch(base,patch)
+    if action=='topic':
+        return plan
+    if plan['index']==base['index'] and plan['agenda'][plan['index']-1]==base['agenda'][base['index']-1]:
+        return plan
+    if (not schedule and all(plan[k]==base[k] for k in ('goal','materials','agenda'))
+            and next_stage(base)==dict(action=action,index=plan['index'])):
+        return plan
+    raise DeskError(TOPIC_ERROR)
+
+
 def parse_object(body):
     raw=clean(body,None,'模型回复').strip()
     fence=re.fullmatch(r'```(?:json)?\s*([\s\S]*?)\s*```',raw,re.I)
@@ -227,6 +263,7 @@ def instructions(job,tools):
                      '从第一轮起按授权和用户要求查阅历史、联网核实必要背景。用户点名历史时读完相关问答，核对后续修正。'
                      '把已授权讨论者能检索的公开资料列入任务，无需用户提前找好。确认前只用已生效的权限。'
                      '将必要背景提炼进待用户确认的开题材料，勿复制私聊、标识符或旧授权。缺权限或材料时说明具体缺口。必要时 {"action":"wait","message":"一个澄清问题"}。'
+                     'agenda 只列需要分别独立调研的研究问题。同一题的初稿、讨论轮次和总结要求写入 limits，不要拆成多个议题。'
                      '条件足够时给出主要安排，等用户在界面确认，不能自行开会。格式为 '
                      '{"action":"plan","message":"概括计划和权限，请确认","plan":{"goal":"目标","materials":"完整的公开题面、原始数据和必要条件","agenda":["议题"],'
                      '"index":1,"assignments":{"a":"本题 A 任务","b":"本题 B 任务"},"limits":"含议题数、用时与截止条件",'
@@ -241,13 +278,15 @@ def instructions(job,tools):
             prompt+=('开会后可按用户要求或明确的研究主题，在任一正常动作中附加顶层字段 title 给研讨改名，限 56 字。避免反复修改。'
                      '开会后模型和人员固定。用户要求变更记忆、搜索、实验或显卡权限时，单独输出 '
                      '{"action":"permissions","message":"本次希望变更的范围和原因","config":{"experiments":true,"people":{"a":{"commands":true}}}}。'
-                     '确认前只能沿用原授权。可附 plan 局部更新 agenda、index、assignments、findings、open、'
+                     '确认前只能沿用原授权。可附 plan 局部更新 assignments、findings、open、'
                      'limits、min_minutes、max_minutes、quota。重大调整加 reason 记录原因。'
+                     '同一题的讨论、核验和收尾保持 agenda 和 index 不变，轮次进度写入 findings。'
+                     '若有 next_stage，原议程已按阶段拆分，完成本阶段后仅对应的 action 可把 plan.index 改为 next_stage.index，无需重交初稿。'
                      '两份初稿未齐时用 {"action":"wait","message":"已收，等待另一份"}，message 可留空。'
                      '两份交齐后必须安排讨论。用 {"action":"discuss","order":["a","b","a","b"],"message":"目标与要求"}'
                      '单次 order 中两人必须交替发言，最后一位会向你汇报。若每轮要轮换先发者，收到汇报后再单独安排下一轮。'
                      '实验申请依已授权额度和专长用 {"action":"experiment","assignee":"a","gpu":false,"message":"实验任务及约束"}，'
-                     '程序安排另一位核验。无授权就改做讨论。切换或增删议题用 {"action":"topic","plan":{"index":2,'
+                     '程序安排另一位核验。无授权就改做讨论。只有换研究问题才用 {"action":"topic","plan":{"index":2,'
                      '"assignments":{"a":"任务","b":"任务"}},"message":"新议题安排","reason":"原因"}，重新独立调研。'
                      '需要原文用 {"action":"read","refs":[1,2],"message":"要核对的事实"}，仅查本场公开消息。'
                      '失败可用 {"action":"retry","assignee":"b","message":"补交任务"}。'

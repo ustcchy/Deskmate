@@ -248,6 +248,90 @@ class Meeting(unittest.TestCase):
         self.assertFalse(k['context']['minutes'])
         self.assertNotIn('初稿乙',prompt(k))
 
+    def start_phased_meeting(self):
+        agenda=['独立调研与初稿','第一轮交叉讨论','第二轮交叉讨论','第三轮交叉讨论','总结报告']
+        self.op('send',body='交叉讨论三轮后汇总')
+        self.reply('chair',dict(action='plan',message='安排',plan=dict(PLAN,agenda=agenda)))
+        self.op('start',revision=1)
+        return agenda
+
+    def test_retry_legacy_chair_advances_discussion_rounds_without_new_drafts(self):
+        self.start_phased_meeting()
+        self.reply('a','初稿一')
+        self.reply('b','初稿二')
+        chair=self.get('chair')
+        self.st.finish(chair,error='切换议题需要重新布置独立调研。')
+        self.st.interrupt_turns()
+        self.op('resume')
+        self.op('retry',id=chair['id'])
+        self.assertTrue(self.view()['phased'])
+        for index in (2,3,4):
+            decision=self.reply('chair',dict(action='discuss',order=['a','b'],message='交叉核验',
+                                             plan=dict(index=index,open='核实样本量')))
+            if index==2:
+                self.assertEqual(decision['id'],chair['id'])
+                self.assertIn('retry_hint',decision['context'])
+            else:
+                self.assertNotIn('retry_hint',decision['context'])
+            self.assertEqual(decision['context']['next_stage'],dict(action='discuss',index=index))
+            plan=self.view()['plan']
+            self.assertEqual((plan['index'],plan['open']),(index,'核实样本量'))
+            self.assertFalse(self.st.claim('b'))
+            for role in ('a','b'):
+                self.assertEqual(self.reply(role,'本轮核验完成')['kind'],'speak')
+        self.reply('chair',dict(action='finish',plan=dict(index=5),message='完成',report='核验结果'))
+        view=self.view()
+        self.assertEqual((view['state'],view['plan']['index'],view['report']),('finished',5,'核验结果'))
+
+    def test_phase_changes_require_the_next_action_and_the_same_research(self):
+        self.start_phased_meeting()
+        self.reply('a','甲')
+        self.reply('b','乙')
+        chair=self.get('chair')
+        for action,patch in [('finish',dict(index=2)),('finish',dict(index=5)),('wait',dict(index=2)),
+                             ('discuss',dict(index=3)),('discuss',dict(index=2,goal='换个研究对象')),
+                             ('discuss',dict(index=2,materials='全新题面'))]:
+            with self.subTest(action=action,patch=patch),self.assertRaises(DeskError):
+                self.done(chair,dict(action=action,message='继续',order=['a','b'],report='报告',plan=patch))
+        self.assertEqual(self.view()['plan']['index'],1)
+        self.assertFalse(self.view()['report'])
+        self.assertFalse(self.st.claim('a'))
+
+    def test_actual_topic_change_requires_drafts_and_retry_hint_stays_local(self):
+        self.drafts()
+        self.assertFalse(self.view()['phased'])
+        chair=self.get('chair')
+        self.assertNotIn('next_stage',chair['context'])
+        with self.assertRaises(DeskError) as e:
+            self.done(chair,dict(action='discuss',order=['a','b'],plan=dict(index=2),message='换题'))
+        self.st.finish(chair,error=str(e.exception))
+        self.op('retry',id=chair['id'])
+        retry=self.get('chair')
+        self.assertIn('retry_hint',retry['context'])
+        self.done(retry,dict(action='topic',plan=dict(index=2),message='新问题'))
+        for role in ('a','b'):
+            writer=self.get(role)
+            self.assertEqual(writer['kind'],'draft')
+            self.assertNotIn('retry_hint',writer['context'])
+        self.assertEqual(self.view()['plan']['index'],2)
+
+    def test_discuss_cannot_skip_missing_draft_or_replace_agenda(self):
+        agenda=self.start_phased_meeting()
+        self.reply('a','初稿一')
+        self.st.finish(self.get('b'),error='未提交')
+        chair=self.get('chair')
+        discuss=dict(action='discuss',order=['a','b'],message='交叉核验')
+        with self.assertRaises(DeskError):
+            self.done(chair,dict(discuss,plan=dict(index=2)))
+        self.assertEqual(self.view()['schedule']['pending'],['b'])
+        self.assertEqual(self.view()['plan']['index'],1)
+        self.done(chair,dict(action='retry',assignee='b',message='请补交'))
+        self.reply('b','初稿二')
+        with self.assertRaises(DeskError):
+            self.reply('chair',dict(discuss,plan=dict(agenda=['全新课题','无关问题'],index=2)))
+        self.assertEqual(self.view()['plan']['agenda'],agenda)
+        self.assertFalse(self.st.claim('a'))
+
     def test_recorder_queue_recovery_across_topics_and_atomic_commit(self):
         self.start()
         first=self.get('scribe')

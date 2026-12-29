@@ -281,7 +281,7 @@ window.DeskSeminar=function({windows,$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,d
    frame.classList.toggle('m-preparing',!messages.length&&available()&&!turns.length);
    frame.dataset.live=String(live());
    const p=data?.plan,started=data?.started;
-   const topic=started?action('tab',null,`<b>议题 ${p.index} / ${p.agenda.length}</b><span>${esc(p.agenda[p.index-1])}</span>${ic('angle')}`,
+   const topic=started?action('tab',null,`<b>${data.phased?'阶段':'议题'} ${p.index} / ${p.agenda.length}</b><span>${esc(p.agenda[p.index-1])}</span>${ic('angle')}`,
      'm-topic',`data-tab="plan" title="查看议程 · ${esc(p.agenda[p.index-1])}"`):'';
    const filters=started?`<div class="m-view" role="group" aria-label="发言范围">${['chair','all'].map(k=>action('view',null,k==='chair'?'只看主持人':'全部讨论','',`data-view="${k}" aria-pressed="${k==='all'?showAll():!showAll()}"`)).join('')}</div>`:'';
    const stop=r?.archived?action('archive','archive','恢复','btn subtle'):state==='stopped'?action('resume','play','继续研讨','btn primary'):
@@ -493,13 +493,14 @@ window.DeskSeminar=function({windows,$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,d
    if(compact)return section('研究目标',esc(p?.goal))+section('开题材料',p?.materials?body(p.materials):'')+
      section('研讨议程',agenda)+section('成员与分工','<div class="m-roster">'+roster+'</div>')+section('资源与停止条件',limitsText);
    const fold=(key,title,content)=>content?`<details class="m-plan-fold" data-key="${id}-${key}"><summary>${title}</summary><div>${content}</div></details>`:'';
-   const phase=data?.state==='finished'?'最后议题':data?.started?'当前议题':'首个议题';
+   const unit=data?.phased?'阶段':'议题';
+   const phase=(data?.state==='finished'?'最后':data?.started?'当前':'首个')+unit;
    const focus=agenda?`<section class="m-focus"><small>${phase}　${p.index} / ${p.agenda.length}</small>
      <h4>${esc(p.agenda[p.index-1])}</h4>${['a','b'].map(k=>{
        const task=p.assignments?.[k]||'';
        return `<div class="m-task"><b>${esc(titles[k])}</b>${task.length>90?`<details data-key="${id}-${k}-${p.index}"><summary>${esc(task.slice(0,70))}…</summary>${esc(task)}</details>`:esc(task)}</div>`
      }).join('')}</section>`:'<p class="m-muted">告诉主持人你的目标，议程和分工会显示在这里。</p>';
-   return focus+fold('agenda','全部议题',p?.agenda?.length>1?agenda:'')+
+   return focus+fold('agenda','全部'+unit,p?.agenda?.length>1?agenda:'')+
      fold('goal','目标与材料',section('研究目标',esc(p?.goal))+section('开题材料',p?.materials?body(p.materials):''))+
      fold('findings','阶段结论与待办',section('阶段认识',esc(p?.findings))+section('未决问题',esc(p?.open)))+
      fold('members','成员与权限','<div class="m-roster">'+roster+'</div>')+

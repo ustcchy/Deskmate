@@ -396,11 +396,14 @@ async function main(){
     await $('#m-q').waitFor();assert(await $('#m-rail').isVisible());
     await $('#m-q').press('Escape');await $('#m-filter').waitFor({state:'hidden'});
     await resize(1440,900);
-    await $('#m-input').fill('两种方法如何公平对比？请设计一组对照实验。');
+    await $('#m-input').fill('两种方法如何公平对比？请设计一组对照实验，分阶段核验。');
     await click('#m-send');await $('[data-action=m-start]').waitFor({timeout:8000});
-    await click('[data-action=m-start]');await $('.m-finished').waitFor({timeout:16000});
+    await click('[data-action=m-start]');await $('.m-finished').waitFor({timeout:24000});
+    assert.match(await $('.m-topic').innerText(),/阶段 5 \/ 5/);
+    assert.equal(await page.locator('#meeting .m-error').count(),0);
     await click('#m-inspector [data-tab=minutes]');
-    await $('#m-minutes .m-chapter').waitFor();
+    await page.waitForFunction(()=>document.querySelector('#m-minutes .m-record-status')?.innerText.includes('已同步'));
+    assert.equal(await page.locator('#m-minutes .m-chapter').count(),5);
     assert(!await $('#meeting .mode-switch').isVisible());
     await page.mouse.move(1,1);
     await snap('trio-conversation');

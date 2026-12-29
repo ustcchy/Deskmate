@@ -77,17 +77,29 @@ def meeting(job,report,stop):
                 plan=dict(goal='找出能公平比较两种方法的实验方案',materials='同一批样本，每种设置各运行三次。',
                           agenda=['如何选择配对的对照组？','如何衡量重复运行的波动？'],index=1,
                           assignments=dict(a='设计配对样本实验',b='独立检查对照与混杂因素'),max_minutes=90))
+            if any('分阶段核验' in m['body'] for m in data['public']):
+                decision['plan']['agenda']=['独立调研与初稿','第一轮交叉核验','第二轮核对波动','第三轮检查局限','主持人总结报告']
         elif data['schedule'].get('pending'):
             decision=dict(action='wait',message='')
+        elif data.get('next_stage',{}).get('action')=='discuss':
+            index=data['next_stage']['index']
+            tasks={2:'请先核对配对样本的选择。',3:'请检查重复测量的波动。',4:'核对样本量和结论的适用范围。'}
+            decision=dict(action='discuss',title='配对样本与重复测量',message=tasks[index],order=['a','b'])
         elif any('阶段汇报' in m['body'] for m in data['public']):
             decision=dict(action='finish',message='两位已完成交叉核验。建议使用配对对照，单独报告重复测量误差。',
                           report='## 结论与依据\n采用配对样本 [#2] 和三次独立重复 [#3]。\n\n## 局限与分歧\n重复次数仍需试验确定。\n\n## 后续建议\n先做小规模验证。')
         else:
             decision=dict(action='discuss',title='配对样本与重复测量',message='请围绕配对样本与重复测量，依次核查另一份初稿。',order=['a','b'])
+        if data.get('next_stage',{}).get('action')==decision['action']:
+            decision['plan']=dict(index=data['next_stage']['index'])
         return '',json.dumps(decision,ensure_ascii=False)
     if task=='draft':
         if role=='a':return '','建议固定输入样本，在同一组样本上计算差值。**主要指标**用配对误差，同时保留置信区间。'
         return '','建议区分样本波动和运行波动。每种条件至少重复三次，并保留每次原始结果。'
+    if data['topic']=='第二轮核对波动':
+        return '','阶段汇报：同时报告样本间差异和样本内波动。' if data['last'] else '建议把每个样本三次测量的标准差单独列出。'
+    if data['topic']=='第三轮检查局限':
+        return '','阶段汇报：先做小规模验证，再决定样本量。' if data['last'] else '增加重复次数不能替代增加独立样本。'
     return '','阶段汇报：主要结论一致，重复次数仍待核对。' if data.get('last') else '已交叉核验。还需要控制输入顺序和随机种子。'
 
 

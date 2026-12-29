@@ -8,7 +8,8 @@ import api_agents as api
 
 from store import DeskError, clean, code, flagged, get_room, now, title_str, MAX_BODY, history_scope, provider
 from seminar_protocol import (ROLES, SPEAKERS, WRITERS, labels, REFERENCE, addresses, unquoted,
-                              config_patch, default_config, dumps, minute, parse_object, plan_patch, profile)
+                              config_patch, default_config, dumps, live_plan, minute, next_stage, parse_object,
+                              plan_patch, profile, stage_actions, TOPIC_ERROR, LEGACY_TOPIC_ERROR)
 
 # turns, attempts, turn_mentions and session_history are shared with the client runner.
 # A public message is the only queue entry the recorder needs. At most one is claimed ahead.
@@ -220,6 +221,7 @@ class Seminar:
 
     def view(self,db,rid):
         m=current(db,rid)
+        m['phased']=bool(stage_actions(m['plan'].get('agenda')))
         m['minutes']=compact_notes(db,rid)
         m['posts']=[dict(x,refs=json.loads(x['refs'])) for x in db.execute("""SELECT p.* FROM seminar_posts p
                     JOIN messages g ON p.message=g.id WHERE g.room=? ORDER BY p.message""",(rid,))]
@@ -473,10 +475,7 @@ class Seminar:
             m['alerts']['awaiting_members']=True
             return self.post(db,m,'system','讨论者还有在途任务，待完成后再由主持人安排下一步。')
         if 'plan' in result:
-            old=topic(m)
-            m['plan']=plan_patch(m['plan'],result['plan'])
-            if topic(m)!=old and action!='topic':
-                raise DeskError('切换议题需要重新布置独立调研。')
+            m['plan']=live_plan(m['plan'],result['plan'],action,m['schedule'])
         m['alerts'].pop('awaiting_members',None)
         if action=='read':
             refs=result.get('refs')
@@ -640,7 +639,10 @@ class Seminar:
                         """SELECT 1 FROM turns WHERE room=? AND role=? AND (question IS NOT NULL)=?
                            AND (state IN ('queued','running') OR id>?)""",(rid,row['role'],row['question'] is not None,tid)).fetchone():
                     raise DeskError('这次任务已被后续安排取代。')
-                db.execute("UPDATE turns SET state='queued',stage='',error='',updated=? WHERE id=?",(now(),tid))
+                # Preserve only this local validation signal until claim, never arbitrary client errors.
+                hint=row['role']=='chair' and not row['question'] and row['error'] in (TOPIC_ERROR,LEGACY_TOPIC_ERROR)
+                db.execute("UPDATE turns SET state='queued',stage='',error=?,updated=? WHERE id=?",
+                           (TOPIC_ERROR if hint else '',now(),tid))
             else:
                 raise DeskError('本场状态已变化，请刷新。')
             self.save(db,m,False)
@@ -684,6 +686,12 @@ class Seminar:
         data=dict(task=task['kind'],public=[],state=m['state'],topic=topic(m),plan=m['plan'])
         if who=='chair':
             config=m['config'] if m['started'] else m['proposed'] or m['config']
+            if m['started']:
+                stage=next_stage(m['plan'])
+                if stage:
+                    data['next_stage']=stage
+                if t['error']==TOPIC_ERROR:
+                    data['retry_hint']='上次议程调整未执行。请按现有初稿继续，同题推进可使用 next_stage，其他情况保持原序号。真正换题才用 topic。'
             if prev and m['plan']:
                 # The chair wrote this brief. The original is needed again only on a rebuild.
                 data['plan']={k:v for k,v in m['plan'].items() if k!='materials'}
@@ -767,7 +775,7 @@ class Seminar:
         db.execute("UPDATE turn_mentions SET delivery='merged' WHERE turn=? AND delivery IN ('pending','waiting','steer')",(t['id'],))
         data=self._context(db,m,t,task,previous if continuing else None)
         start=now()
-        db.execute("UPDATE turns SET state='running',upto=?,updated=?,stage='' WHERE id=?",(t['upto'],start,t['id']))
+        db.execute("UPDATE turns SET state='running',upto=?,updated=?,stage='',error='' WHERE id=?",(t['upto'],start,t['id']))
         attempt=db.execute("""INSERT INTO attempts(turn,profile,queued,started,pure_mode,codex_memory,gemini_memory,codex_history)
                     VALUES(?,?,?,?,1,?,?,?)""",(t['id'],t['profile'],t['updated'],start,codex,gemini,key)).lastrowid
         db.execute('INSERT OR IGNORE INTO workspaces VALUES (?,?,?,?)',(rid,who,scope,secrets.token_hex(16)))
