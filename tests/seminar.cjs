@@ -166,7 +166,8 @@ module.exports=async({page,$,click,wait,snap,resize,native,pageErrors,external,u
  assert.notEqual(pinned,'0');
  await check();await snap('meeting-thoughts');
  await $('#m-thought-turn').selectOption('0');
- assert.match(await $('#m-thought-log').innerText(),/核对输入的先后顺序/);
+ await page.waitForFunction(()=>document.getElementById('m-thought-log').innerText.includes('核对输入的先后顺序'));
+ assert.doesNotMatch(await $('#m-posts').innerText(),/核对输入的先后顺序/);
  await click('.m-thought-role[data-who=chair]');
  assert.doesNotMatch(await $('#m-thoughts').innerText(),/私聊专属进度|独立的侧边草稿/);
  await click('.m-thought-role[data-who=scribe]');
@@ -179,8 +180,11 @@ module.exports=async({page,$,click,wait,snap,resize,native,pageErrors,external,u
  assert(await $('#m-read-report').isEnabled());
  const streamY=await $('#m-stream').evaluate(el=>el.scrollTop);
  await click('#m-read-report');await $('#m-reader').waitFor();
- assert(!await $('#m-rail').isVisible()&&!await $('#m-inspector').isVisible()&&!await $('#m-stream').isVisible());
- assert((await $('.m-report').boundingBox()).width>960);
+ assert(await $('#m-rail').isVisible()&&await $('#m-inspector').isVisible()&&!await $('#m-stream').isVisible());
+ const desk=await $('.m-desk').boundingBox(),reader=await $('#m-reader').boundingBox();
+ assert(Math.abs(reader.width-desk.width)<3&&Math.abs(reader.x-desk.x)<2);
+ await tab('stats');assert(await $('#m-reader').isVisible()&&await $('#m-stats').isVisible());
+ await tab('minutes');
  assert.match(await $('#m-reader').innerText(),/局限与分歧/);
  await snap('meeting-report');await click('#m-reader [data-action=m-export]');assert.match(exportsSeen.pop(),/局限/);
  await press('conversation');await $('#m-reader').waitFor({state:'hidden'});
@@ -191,7 +195,10 @@ module.exports=async({page,$,click,wait,snap,resize,native,pageErrors,external,u
  await click('.m-report .m-link');await $('#m-reader').waitFor({state:'hidden'});
  assert(await $('.selected-post').isVisible());
  await click('#m-minutes [data-action=m-export]');
- assert.doesNotMatch(exportsSeen.pop(),/侧边|草稿|帮我比较/);
+ assert.doesNotMatch(exportsSeen.pop(),/侧边|草稿|帮我比较|核对输入的先后顺序/);
+ await click('#m-read-report');
+ await click('#m-minutes [data-seq="2"]');await $('#m-reader').waitFor({state:'hidden'});
+ assert(await firstA.evaluate(el=>Math.abs(el.getBoundingClientRect().top-document.getElementById('m-stream').getBoundingClientRect().top)<25));
  await clearToast();
  await tab('private');assert.match(await $('#m-aside-stream').innerText(),/仅在侧边/);
  assert.doesNotMatch(await $('#m-posts').innerText(),/仅在侧边|独立的侧边/);

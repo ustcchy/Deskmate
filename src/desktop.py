@@ -7,10 +7,10 @@ import releases
 import updater
 import codex_history
 import seminar_history
-from store import DeskError, clean, MAX_BODY
+from store import DeskError, clean, MAX_BODY, now
 from agents import select_agy, catalog, validate, system_proxy
 from turns import Runner
-from clients import storage_size,remove_saved
+from clients import storage_size,remove_saved,codex_home
 
 def tools_seen(root):
     values={}
@@ -34,6 +34,26 @@ def show(st,room):
                    close_fds=True,check=True,
                    env={'HOME':os.path.expanduser('~'),'PATH':'/usr/bin:/bin','LANG':'en_US.UTF-8'})
 
+def public_progress(st,room,attempt):
+    """UI-only. Resolve IDs in the active database, never through a model tool."""
+    if type(attempt) is not int or not 0<attempt<2**63:
+        raise DeskError('请选择本场研讨的发言。')
+    with st.db() as db:
+        row=db.execute("""SELECT h.native,a.started,a.ended,a.profile,a.metrics
+            FROM attempts a JOIN turns t ON t.id=a.turn JOIN seminar_tasks s ON s.turn=t.id
+            JOIN session_history h ON h.attempt=a.id
+            WHERE t.room=? AND a.id=? AND t.question IS NULL AND s.kind!='side'""",(room,attempt)).fetchone()
+    if not row or json.loads(row[3]).get('provider')!='codex':
+        return []
+    metrics=json.loads(row[4])
+    try:
+        return codex_history.progress_text(codex_home(st.root),row[0],row[1],row[2] or now(),
+                                           metrics.get('events',[]),metrics.get('omitted',0))
+    except DeskError:
+        # An expired or unavailable CLI session must not break the local timeline.
+        return []
+
+
 def dispatch(st,p,runner=None,models=None):
     if not isinstance(p,dict):
         raise DeskError('请求格式有误。')
@@ -54,6 +74,8 @@ def dispatch(st,p,runner=None,models=None):
         if models:
             meeting.models=models
         op=p.get('op')
+        if op=='progress_text':
+            return dict(entries=public_progress(st,room,p.get('attempt')))
         if op=='select':
             meeting.select(p.get('mode'),room)
         elif op in ('check_agent','login_agent'):

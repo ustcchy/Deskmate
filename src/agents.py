@@ -405,13 +405,16 @@ class Stream:
         self.pure_mode=job.get('pure_mode',False)
         self.report=report
         self.private_history=bool(job.get('seminar') and job.get('history'))
+        # Seminar research can span many tool calls. Keep the bound on snapshots
+        # and IPC even if a client loops, without trimming normal long turns.
+        self.event_limit=512 if job.get('seminar') else 40
         self.output=self.partial=self.error=self.summary=''
         self.done=False
         self.model=job['profile']['model']
         self.effort=job['profile']['effort']
         self.metrics={'events':[],'promptChars':len(prompt(job)),'usage':{}}
         self.steps={}
-        self.tools=set()
+        self.tools={}
         self.last=None
         self.published=0
         self.thread_started=False
@@ -427,7 +430,7 @@ class Stream:
                     return
                 entry['text']=text.strip()[:1200]
             # Keep startup and the latest events even for long research sessions.
-            if len(events)>=40:
+            if len(events)>=self.event_limit:
                 del events[4]
                 self.metrics['omitted']=self.metrics.get('omitted',0)+1
             events.append(entry)
@@ -521,15 +524,28 @@ class Stream:
                                        for k in set.intersection(*(set(s) for s in self.steps.values()))}
             if category=='user_input' and state=='DONE':
                 self.show('等待模型回复','start','已接收问题')
-            elif category=='tool' and idx not in self.tools:
-                self.tools.add(idx)
-                tool=str(step.get('tool_name','')).lower()
-                if 'search' in tool or 'url' in tool or 'web' in tool:
-                    self.show('正在查阅网页','web','查阅公开网页')
-                elif 'command' in tool or 'terminal' in tool:
-                    self.show('正在执行命令','command','执行命令')
-                elif 'permission' in tool:
-                    self.show('正在审核权限','review','需要额外权限')
+            elif category=='tool' and type(idx) is int and 0<=idx<10000:
+                # Keep just the public step category and state. Tool arguments
+                # and output may include private conversations or local files.
+                if idx not in self.tools:
+                    tool=str(step.get('tool_name','')).lower()
+                    if any(s in tool for s in ('search','url','web')):
+                        kind,label='web','查阅公开网页'
+                    elif 'command' in tool or 'terminal' in tool:
+                        kind,label='command','执行命令'
+                    elif 'permission' in tool:
+                        kind,label='review','需要额外权限'
+                    else:
+                        kind,label='work','使用工具'
+                    self.tools[idx]=kind
+                    if state!='DONE':
+                        self.show('正在处理问题',kind,label)
+                if state=='DONE' and self.tools[idx]:
+                    kind=self.tools[idx]
+                    self.tools[idx]=None
+                    event,label={'web':('webDone','网页查阅结束'),'command':('commandDone','命令执行结束'),
+                                 'review':('step','权限检查结束')}.get(kind,('step','工具调用结束'))
+                    self.show('正在处理问题',event,label)
             elif category=='agent_response':
                 text=step.get('text_delta')
                 if text and isinstance(text,str):

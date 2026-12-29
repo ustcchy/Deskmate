@@ -331,10 +331,18 @@ async function main(){
     await snap('trio');
     await click('[data-action=m-settings]');
     assert.deepEqual(await page.locator('[data-page-link]').allTextContents(),['通用','模型与连接']);
+    const general=await $('[data-page-link=general]').boundingBox(), agents=await $('[data-page-link=agents]').boundingBox();
+    assert(agents.y>=general.y+general.height&&Math.abs(agents.x-general.x)<1);
     await click('[data-page-link=agents]');
     assert.equal(await page.locator('.m-agent-card:visible').count(),4);
+    const cards=await page.locator('.m-agent-card').evaluateAll(items=>items.map(el=>el.getBoundingClientRect().toJSON()));
+    assert(cards[0].left>agents.x+agents.width&&cards.every((c,i)=>c.top===cards[0].top&&(!i||c.left>cards[i-1].right)));
+    assert(cards[3].right<=(await $('.m-form-scroll').boundingBox()).x+(await $('.m-form-scroll').boundingBox()).width);
     await snap('trio-agents');
     await resize(390,720);await snap('trio-agents-narrow');
+    assert(await $('.m-agent-grid').evaluate(el=>el.scrollWidth>el.clientWidth));
+    await $('#m-api-label').scrollIntoViewIfNeeded();
+    assert(await $('#m-api-label').evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
     assert(await page.evaluate(()=>document.querySelector('.m-form-scroll').scrollWidth<=document.querySelector('.m-form-scroll').clientWidth+1));
     await resize(1440,900);
     await $('#m-api-label').fill('Qwen');await $('#m-api-url').fill('https://example.com/v1');

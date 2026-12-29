@@ -68,12 +68,16 @@ class IdleTimer:
                 self.progress()
 
 
-def codex_env(root):
+def codex_home(root):
     # Never fall back to the user's desktop home or copy sign-in credentials.
     if PREVIEW and root==DEFAULT_DIR.with_name('Tongzhuo-Preview'):
         # The signed preview uses the existing Deskmate sign-in, never copies a token.
         root=DEFAULT_DIR
-    return dict(client_env(),CODEX_HOME=str(private_dir(root/'Codex').resolve()))
+    return root/'Codex'
+
+
+def codex_env(root):
+    return dict(client_env(),CODEX_HOME=str(private_dir(codex_home(root)).resolve()))
 
 
 def workspace(root,folder,create=False):

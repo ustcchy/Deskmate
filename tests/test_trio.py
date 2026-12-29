@@ -1,11 +1,12 @@
 """Trio runs against isolated seminar stores, mock completions and synthetic identities."""
 import json
+import sqlite3
 import threading
 import time
 import unittest
 from unittest.mock import patch
 import test_seminar as fixtures
-from agents import client_error, prompt
+from agents import Stream, client_error, prompt
 import api_agents
 from clients import Clients
 from desktop import dispatch
@@ -23,6 +24,79 @@ class Trio(unittest.TestCase):
     reply=fixtures.Meeting.reply
     plan=fixtures.Meeting.plan
     start=fixtures.Meeting.start
+
+    def test_public_cli_notes_only_for_this_attempt(self):
+        self.op('send',body='核对')
+        job=self.get('chair')
+        start,aid=job['started'],job['attempt']
+        sid=self.ids['chair',False]
+        events=[dict(at=start+i,kind='start') for i in range(3)]
+        events+=[dict(at=start+d,kind=k) for d,k in [(20,'summary'),(40,'note'),(50,'summary')]]
+        self.st.progress(job,'核对中',metrics={'events':events,'omitted':1})
+        def read():
+            with patch('desktop.now',return_value=start+9000):
+                return self.op('progress_text',attempt=aid)['entries']
+        folder=self.st.root/'Codex'
+        self.assertEqual(read(),[])
+        self.assertFalse((folder/'thread_history_1.sqlite').exists())
+        folder.mkdir(exist_ok=True)
+        db=sqlite3.connect(folder/'thread_history_1.sqlite')
+        self.addCleanup(db.close)
+        db.execute("""CREATE TABLE thread_items (thread_id,turn_id,item_type,created_at_ms,
+                       completed_at_ms,rollout_ordinal INTEGER PRIMARY KEY,item_json)""")
+        def add(typ,when,turn='now',**payload):
+            db.execute('INSERT INTO thread_items VALUES (?,?,?,?,?,NULL,?)',
+                       (sid,turn,typ,start+when,start+when,json.dumps(payload)))
+        add('userMessage',-10,'old')
+        add('reasoning',20,'old',summary=['旧轮次'])
+        add('userMessage',1,text='私人提示词')
+        add('reasoning',18,summary=['公开摘要','省略的进展'],content=['不可读取'])
+        add('agentMessage',39,phase='commentary',text='检查进度')
+        add('reasoning',49,summary=['API_KEY=private_test_123'])
+        add('agentMessage',50,phase='final_answer',text='不重复回答')
+        add('commandExecution',50,text='未公开命令')
+        db.commit()
+        before=self.snapshot()['turns']
+        self.assertEqual({v['index']:v['text'] for v in read()},{3:'公开摘要',4:'检查进度',-1:'省略的进展'})
+        self.assertEqual(before,self.snapshot()['turns'])
+        self.assertNotIn('检查进度',str(self.snapshot()))
+        other=self.s.create()
+        self.assertEqual(dispatch(self.st,dict(action='seminar',op='progress_text',room=other,
+                                                attempt=aid))['entries'],[])
+        with self.assertRaises(DeskError):
+            self.op('progress_text',attempt=True)
+        self.op('aside',who='chair',body='只在侧边')
+        side=self.get('chair',side=True)
+        with patch('codex_history.progress_text') as lookup:
+            self.assertEqual(self.op('progress_text',attempt=side['attempt'])['entries'],[])
+            lookup.assert_not_called()
+        add('userMessage',3000,'next')
+        db.commit()
+        self.assertEqual(read(),[])
+
+    def test_gemini_tool_progress_is_deduplicated_and_display_safe(self):
+        self.start()
+        stream=Stream(self.get('b'),lambda *a:None)
+        for state in ('ACTIVE','ACTIVE','DONE','DONE'):
+            stream.gemini(dict(event='step_update',step_update=dict(step_type='tool',step_index=3,
+                tool_name='web_search',state=state,tool_info='private payload',text_delta='private text')))
+        self.assertEqual([e['kind'] for e in stream.metrics['events']],['web','webDone'])
+        self.assertNotIn('private',str(stream.metrics))
+
+    def test_long_seminar_retains_steps_without_history_content(self):
+        self.op('send',body='长期任务')
+        job=self.get('chair')
+        job['history']={'codex':'all'}
+        stream=Stream(job,lambda *a:None)
+        for i in range(150):
+            stream.show('核对中','summary','思考摘要',str(i))
+        self.assertEqual(len(stream.metrics['events']),150)
+        self.assertNotIn('omitted',stream.metrics)
+        self.assertTrue(all('text' not in row for row in stream.metrics['events']))
+        for i in range(400):
+            stream.show('核对中','web','查阅公开网页')
+        self.assertEqual(len(stream.metrics['events']),512)
+        self.assertEqual(stream.metrics['omitted'],38)
 
     def test_no_chat_entry_and_old_data_preserved(self):
         chat=self.st.create('旧聊天')[0]

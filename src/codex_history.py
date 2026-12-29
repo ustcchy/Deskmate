@@ -325,3 +325,78 @@ def lookup(scope,args,stop=None):
                     ORDER BY rollout_ordinal DESC""",(sid,before)):
                 yield ordinal,recall.visible_answer(json.loads(raw))
         return message_page(threads,query,cursor,stop,entries)
+
+
+def progress_text(home, sid, started, ended, events, omitted=0):
+    """Read only published progress matching this exact Trio CLI attempt, on demand."""
+    if not isinstance(sid,str) or not SESSION_ID.fullmatch(sid) or home.parent.is_symlink():
+        return []
+    wanted=[(i,e['kind'],e['at']) for i,e in enumerate(events) if e.get('kind') in ('summary','note')
+            and not e.get('text') and type(e.get('at')) is int and started<=e['at']<=ended]
+    if not wanted:
+        return []
+    # A reused CLI thread can hold many turns. Require exactly one input turn in
+    # this interval and match each completion against the saved event markers.
+    with readonly_index(home/'thread_history_1.sqlite',UNAVAILABLE) as db:
+        turns=db.execute("""SELECT DISTINCT turn_id FROM thread_items
+            WHERE thread_id=? AND item_type='userMessage' AND created_at_ms BETWEEN ? AND ? LIMIT 2""",
+            (sid,started,ended)).fetchall()
+        if len(turns)!=1 or not turns[0][0]:
+            return []
+        items=db.execute("""SELECT item_type,completed_at_ms,
+              CASE WHEN item_type='reasoning' AND json_type(item_json,'$.summary')='array'
+                   THEN json_extract(item_json,'$.summary')
+                   WHEN item_type='agentMessage' AND json_extract(item_json,'$.phase')='commentary'
+                   THEN json_array(json_extract(item_json,'$.text')) END
+            FROM thread_items WHERE thread_id=? AND turn_id=?
+              AND item_type IN ('reasoning','agentMessage') AND completed_at_ms BETWEEN ? AND ?
+            ORDER BY rollout_ordinal LIMIT 2048""",(sid,turns[0][0],started,ended))
+        available=[]
+        seen=set()
+        for typ,at,values in items:
+            if not values or len(values)>128000:
+                continue
+            kind='summary' if typ=='reasoning' else 'note'
+            for text in json.loads(values):
+                if not isinstance(text,str) or not text.strip():
+                    continue
+                if kind=='summary':
+                    if text in seen:
+                        continue
+                    seen.add(text)
+                available.append((kind,at,text))
+    # Old seminar versions kept the first four and last 36 events. Anchor
+    # both sides before filling the gap. Reject extra or ambiguous matches.
+    matches={}
+    def align(rows,indices):
+        for i,kind,at in rows:
+            for j in indices:
+                event,stamp,_=available[j]
+                if event==kind and at-2000<=stamp<=at+100:
+                    matches[i]=j
+                    break
+    if omitted:
+        align((r for r in wanted if r[0]<4),iter(range(len(available))))
+        align((r for r in reversed(wanted) if r[0]>=4),reversed(range(len(available))))
+    else:
+        # A late entry on a running turn may still be pending in the CLI.
+        align(wanted,iter(range(len(available))))
+    if len(set(matches.values()))!=len(matches):
+        return []
+    out=[]
+    def append(index,at,kind,text):
+        if not flagged(text) and not re.search('[\x00\ud800-\udfff]',text):
+            out.append(dict(index=index,at=at,kind=kind,text=text.strip()[:1200]))
+    for i,kind,at in wanted:
+        if i in matches:
+            append(i,at,kind,available[matches[i]][2])
+    if omitted and out and len(matches)==len(wanted) and len(events)>4:
+        used=set(matches.values())
+        gap=[row for j,row in enumerate(available) if j not in used]
+        # Multiple parts can share one CLI completion timestamp, a few ms
+        # before the first part was recorded by Trio.
+        left,right=events[3]['at'],events[4]['at']
+        if len(gap)<=omitted and all(left-2000<=stamp<=right for _,stamp,_ in gap):
+            for n,(kind,stamp,text) in enumerate(gap,1):
+                append(-n,max(left,stamp),kind,text)
+    return out

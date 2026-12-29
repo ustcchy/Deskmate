@@ -16,7 +16,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
  const work={draft:'独立调研',speak:'交叉讨论',experiment:'实验验证',verify:'复核结果',read:'核对原文',followup:'处理补充'};
  const people=['chair','a','b','scribe'];
  const tabs=['stats','minutes','thoughts','private','plan'];
- const byAnswer=new Map();
+ const byAnswer=new Map(),localNotes=new Map();
  let thoughtRole=null,thoughtTurn=0;
  const md=window.DeskMarkdown;
  const body=text=>`<div class="msg-body">${md.render(text||'')}</div>`;
@@ -72,12 +72,16 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
      frame.dataset.size=size;
      frame.classList.toggle('rail-hidden',small());
      frame.classList.toggle('details-hidden',overlay());
+     if(tab==='thoughts')panel();
    }
    sizeInput(input);sizeInput(aside);scroll();
  }
  function close(){
    if(small())frame.classList.add('rail-hidden');
-   if(overlay())frame.classList.add('details-hidden');
+   if(overlay()){
+     frame.classList.add('details-hidden');
+     if(tab==='thoughts')panel();
+   }
    $('m-menu').hidden=true;
  }
  function switchMode(value){
@@ -481,25 +485,62 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    if(setHTML('m-aside-stream',posts||`<div class="m-note-empty">${ic('bubble')}<h4>单独问${titles[side]}</h4><p>这段对话不会发到群里，也不会进入会议纪要。可在发言旁选择引用原文。</p></div>`)&&follow)panel.scrollTop=panel.scrollHeight;
  }
  function clearThoughts(){
-   thoughtRole=null;thoughtTurn=0;byAnswer.clear();
+   thoughtRole=null;thoughtTurn=0;byAnswer.clear();localNotes.clear();
    for(const k of ['m-thought-roles','m-thought-turn','m-thought-log'])setHTML(k,'');
    $('m-thought-log').scrollTop=0;
  }
- // Use only the same public progress events as the chat view. Never infer a turn by timestamp.
+ // Hydrate only the visible turn from its CLI. Never merge local notes into messages or exports.
+ function indexedNotes(a,events){
+   const markers=events.filter(e=>(e.kind==='summary'||e.kind==='note')&&!e.text);
+   if(!markers.length)return null;
+   const stamp=markers.length+'-'+markers.at(-1).at+'-'+(a.metrics.omitted||0)+'-'+(a.ended||0);
+   const old=localNotes.get(a.id);
+   if(old?.stamp===stamp&&(old.loading||old.retryAt>Date.now()))return old;
+   const item={stamp,loading:true,entries:old?.entries||new Map(),retryAt:Infinity};
+   localNotes.set(a.id,item);
+   call('progress_text',{attempt:a.id}).then(({entries})=>{
+     item.entries=new Map(entries.map(e=>[e.index,e]));
+   }).catch(()=>{item.unavailable=true}).finally(()=>{
+     if(localNotes.get(a.id)!==item)return;
+     item.loading=false;
+     if(!a.ended&&item.entries.size<markers.length)item.retryAt=Date.now()+3000;
+     if(tab==='thoughts'&&mode)renderThoughts();
+   });
+   return item;
+ }
  function attemptLog(a,provider){
-   const metrics=a.metrics||{};
-   const events=[];
+   const metrics=a.metrics||{},original=metrics.events||[];
+   const local=provider==='codex'?indexedNotes(a,original):null;
+   const events=[],gap=local?[...local.entries.values()].filter(e=>e.index<0):[];
    let hasText=false;
-   for(const e of metrics.events||[]){
+   for(const [index,e] of original.entries()){
+     if(index===4)for(const entry of gap){
+       const label=entry.kind==='summary'?'思考摘要':'进度更新';
+       events.push({kind:entry.kind,label,at:entry.at,text:entry.text});hasText=true;
+     }
      const shown={kind:e.kind,at:e.at,label:e.label};
      if(e.kind==='summary'||e.kind==='note'){
-       if(!e.text)continue;
-       shown.text=e.text;hasText=true;
+       const saved=local?.entries.get(index);
+       const text=e.text||(saved?.kind===e.kind&&saved.at===e.at?saved.text:'');
+       if(!text)continue;
+       shown.text=text;hasText=true;
      }
      events.push(shown);
    }
-   const log=progressLog({...a,metrics:{...metrics,events}},provider);
-   return log+(a.ended&&!hasText?'<p class="m-no-summary">本轮没有可显示的思考摘要。</p>':'');
+   const omitted=Math.max(0,(metrics.omitted||0)-gap.length);
+   const log=progressLog({...a,metrics:{...metrics,events,omitted}},provider);
+   const parts=[];
+   if(local?.entries.size){
+     const summaries=events.filter(e=>e.kind==='summary').length,notes=events.filter(e=>e.kind==='note').length;
+     if(summaries)parts.push(summaries+' 段摘要');
+     if(notes)parts.push(notes+' 条进度');
+   }
+   const origin=parts.length?'<div class="reason-meta">本机 Codex · '+parts.join(' · ')+'</div>':'';
+   const hint=hasText?'':local?.loading?'正在读取本机 Codex 摘要…':!a.ended?'':
+     local?.unavailable?'本机 Codex 记录暂不可用，已保留任务步骤。':
+     local?'本机 Codex 暂无可匹配的摘要，已保留任务步骤。':
+     (provider==='gemini'?'Gemini ':'')+'本轮没有可显示的思考摘要。';
+   return origin+log+(hint?`<p class="m-no-summary">${hint}</p>`:'');
  }
  function renderThoughts(){
    const log=$('m-thought-log'),picker=$('m-thought-turn');
@@ -527,6 +568,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    setHTML(picker.id,'<option value="0">跟随最新</option>'+list.map(row=>
      `<option value="${row.id}">${esc(taskLabel(row))}　${fmt(row.created)}</option>`).join(''));
    picker.value=String(thoughtTurn);
+   for(const key of localNotes.keys())if(!t?.attempts.some(a=>a.id===key))localNotes.delete(key);
    if(!t){
      setPanel(log,`<div class="m-note-empty">${ic('spark')}<h4>${esc(titles[who])} 暂无记录</h4><p>开始工作后，可在这里查看公开的思考摘要和任务进度。</p></div>`);
      return;
@@ -563,13 +605,17 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
      qs(`#m-inspector [data-tab="${k}"]`).setAttribute('aria-selected',String(chosen));
    }
    if(tab==='minutes')renderMinutes();
-   if(tab==='thoughts')renderThoughts();
+   if(tab==='thoughts'&&!frame.classList.contains('details-hidden'))renderThoughts();
+   else if(localNotes.size){localNotes.clear();setHTML('m-thought-log','')}
    if(tab==='stats')stats();
    if(tab==='private'){renderSide();sizeInput(aside)}
    if(tab==='plan')renderPlan();
  }
  function render(full){
-   if(!reader.hidden&&data?.report)return;
+   if(!reader.hidden&&data?.report){
+     list();panel();$('m-reader-title').textContent=room()?.title||'完整研讨报告';
+     return;
+   }
    leaveReport(false);
    Object.assign(handles,names(config()));Object.assign(titles,handles);
    list();header();compose();
@@ -599,7 +645,9 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    beforeReading=null;
  }
  function report(){
-   if(!data?.report||!reader.hidden)return;
+   if(!data?.report)return;
+   if(overlay())close();
+   if(!reader.hidden)return;
    beforeReading={scroll:stream.scrollTop,focus:document.activeElement};
    reader.hidden=false;frame.classList.add('reading');
    document.getElementById('m-reader-title').textContent=room()?.title||'完整研讨报告';
@@ -739,11 +787,12 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
        <h3>${providers[k]}<span id="m-status-${k}" aria-live="polite"></span></h3><p class="m-muted">${hint}</p>
        <div class="m-account">${native?control('login','user','登录'):custom?'':control('console','user','登录开放平台')}
        ${k==='gemini'?control('choose-agy','settings','选择 agy'):''}${native?'':control('api-key','lock','设置 API Key')}${control('check','plug','检查连接')}</div>
+       ${field('m-cap-'+k,'默认能力','适合承担的任务',p.specialty,true)}
        ${custom?`<div class="m-connection-fields">${field('m-api-label','名称','例如 Qwen',p.label)+field('m-api-model','模型','模型 ID',p.model)+field('m-api-url','基础地址','https://example.com/v1',p.url)}</div>`:''}
-       ${field('m-cap-'+k,'默认能力','适合承担的任务',p.specialty,true)}</section>`;
+       </section>`;
    }
-   const nav=local?'':`<nav class="m-config-nav" aria-label="全局设置"><button type="button" data-page-link="general" aria-pressed="true">通用</button><button type="button" data-page-link="agents" aria-pressed="false">模型与连接</button></nav>`;
-   const devices=local?'':`<section data-page="agents" hidden><div class="m-agent-grid">${Object.keys(providers).map(providerPanel).join('')}</div>
+   const nav=local?'':`<nav class="m-config-nav" aria-label="全局设置"><button type="button" data-page-link="general" aria-pressed="true">${ic('settings')}通用</button><button type="button" data-page-link="agents" aria-pressed="false">${ic('plug')}模型与连接</button></nav>`;
+   const devices=local?'':`<section data-page="agents" hidden><div class="m-agent-grid" tabindex="0" role="region" aria-label="模型与连接，可左右滚动">${Object.keys(providers).map(providerPanel).join('')}</div>
      <p class="m-muted m-privacy">默认能力会用于新研讨。API 检查查询 /models，密钥保存在系统钥匙串。选入研讨后，相关内容会发往该服务，可能产生费用。</p></section>`;
    dialog({title:local?'本场成员与分工':'全局设置',icon:local?'people':'settings',wide:true,cancel:'取消',ok:local?'应用到本场':'保存设置',
      content:`<div class="m-config-shell">${nav}<div class="m-form-scroll">
@@ -774,7 +823,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
        }
        await sync(true);if(!messages.length)timeline();toast(local?'已更新本场成员':'已保存新研讨的默认设置');
      }});
-   modal.classList.add('m-config');modal.scrollTop=0;
+   modal.classList.add('m-config');modal.classList.toggle('m-global',!local);modal.scrollTop=0;
    const area=qs('.m-form-scroll',modal);
    function collect(){
      if(local)return;
@@ -896,7 +945,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
  }
  async function act(op,el){
    const ds=el?.dataset||{},mid=Number(ds.mid);
-   if(!reader.hidden&&!['report','conversation','export'].includes(op))leaveReport();
+   if(!reader.hidden&&['jump','new','exit','search','adjust','view','members'].includes(op))leaveReport();
    if(op!=='more')$('m-menu').hidden=true;
    switch(op){
     case 'enter':
@@ -958,7 +1007,7 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
     case 'bottom':return bottom();
     case 'jump':return jump(Number(ds.seq));
     case 'rail':
-      if(small())frame.classList.add('details-hidden');
+      if(small())close();
       frame.classList.toggle('rail-hidden');return;
     case 'panel':
       if(small())frame.classList.add('rail-hidden');
@@ -1008,7 +1057,11 @@ window.DeskSeminar=function({$,qs,qa,ic,esc,btn,api,sync,run,nonce,fmt,day,toast
    }
  }
  function keydown(e,mod){
-   if(!reader.hidden&&e.key==='Escape'){e.preventDefault();return leaveReport()}
+   if(!reader.hidden&&e.key==='Escape'){
+     e.preventDefault();
+     if((small()&&!frame.classList.contains('rail-hidden'))||(overlay()&&!frame.classList.contains('details-hidden')))return close();
+     return leaveReport();
+   }
    if(mod&&['n','k',',','f'].includes(e.key.toLowerCase())){
      e.preventDefault();
      return run('m-'+({n:'new',k:'new',',':'settings',f:e.shiftKey?'filter':'search'})[e.key.toLowerCase()]);

@@ -3,6 +3,7 @@ import json
 import sys
 from pathlib import Path
 import time
+import uuid
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from store import Store,DeskError
@@ -59,7 +60,8 @@ def meeting(job,report,stop):
         events.extend([dict(at=start+20,kind='summary',label='思考摘要',text='已核对两组样本的配对关系。'),
                        dict(at=start+40,kind='web',label='搜索公开网页')])
     elif role=='a':
-        events.append(dict(at=start+30,kind='note',label='进度更新',text='本轮核对输入的先后顺序。'))
+        store.record_session(job,str(uuid.uuid4()),{})
+        events.append(dict(at=start+30,kind='note',label='进度更新'))
     report('正在整理材料',metrics={'events':events,'usage':dict(total=800,input=652,output=148,cached=120)})
     if stop.wait(.75 if role=='b' else .18):
         raise DeskError('已停止。')
@@ -171,6 +173,10 @@ if __name__=='__main__':
         return [dict(id='11111111-2222-3333-4444-555555555555',
                      name='模拟历史讨论' if source=='desk' else '桌面模型讨论',detail='测试')]
     seminar_history.choices=choices
+    def fake_progress(home,sid,started,ended,events,omitted=0):
+        return [dict(index=i,at=e['at'],kind='note',text='本轮核对输入的先后顺序。')
+                for i,e in enumerate(events) if e['kind']=='note' and 'text' not in e]
+    codex_history.progress_text=fake_progress
     store=Store(root)
     runner=Runner(store,invoke=fake,read_quota=fake_quota)
     try:
